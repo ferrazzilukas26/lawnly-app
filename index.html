@@ -349,6 +349,7 @@ input[type=range]{width:100%;accent-color:var(--green);cursor:pointer;margin:6px
 .rdz .ring-fill{fill:none;stroke:#fff;stroke-width:8;stroke-linecap:round;stroke-dasharray:251;stroke-dashoffset:251;transition:stroke-dashoffset 1.3s var(--ease);}
 .rdz .ring-in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;}
 .rdz .ring-n{font-size:30px;font-weight:800;letter-spacing:-1.5px;line-height:1;}
+.rdz .ring-info{position:absolute;right:-6px;bottom:-2px;z-index:2;}
 .rdz .ring-l{font-size:8px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;opacity:0.85;margin-top:2px;}
 .rdz .verdict{display:flex;align-items:center;gap:15px;border-left:4px solid var(--green);}
 .rdz .verdict.warn{border-left-color:var(--amber);}
@@ -911,6 +912,7 @@ html[data-theme="dark"] .rdz .pd-logo-padana{filter:brightness(1.3);}
 .rdz .centralina .fswitch{color:var(--ink);}
 .rdz .centralina button:disabled{opacity:.5;cursor:default;}
 .rdz .centralina :focus-visible{outline:2px solid var(--green);outline-offset:3px;}
+.rdz .nv:focus-visible,.rdz .nav-plus:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
 .rdz .centralina .frow>*{min-width:0;}
 .rdz .pf-row .k{font-size:12.5px;color:var(--t3);}
 .rdz .pf-row .v{font-size:12.5px;font-weight:700;color:var(--ink);text-align:right;}
@@ -1115,7 +1117,10 @@ html[data-theme="dark"] .rdz .pd-logo-padana{filter:brightness(1.3);}
   transform:translateX(-50%);display:none !important;max-width:none !important;opacity:1 !important;margin:0 !important;
   white-space:nowrap;background:var(--card);border:1px solid var(--line);color:var(--ink);
   padding:4px 11px;border-radius:999px;font-size:11.5px;font-weight:700;box-shadow:var(--sh);z-index:6;pointer-events:none;}
-.rdz .nv.on .nv-l{display:inline-block !important;animation:nameIn .25s ease;}
+/* nome della sezione: conferma del tocco, poi sparisce (fisso copriva le card sopra la barra) */
+.rdz .nv.on .nv-l{display:inline-block !important;animation:navTip 1.6s ease forwards;}
+@keyframes navTip{0%{opacity:0;transform:translate(-50%,4px);}15%,75%{opacity:1;transform:translate(-50%,0);}100%{opacity:0;transform:translate(-50%,0);visibility:hidden;}}
+@media (prefers-reduced-motion:reduce){.rdz .nv.on .nv-l{animation:none;display:none !important;}}
 @keyframes fade{from{opacity:0;transform:translateY(12px);}to{opacity:1;transform:none;}}
 @keyframes dropNo{0%,100%{transform:translateY(0) scale(1);}50%{transform:translateY(-1px) scale(1.02);}}
 @keyframes dropYes{0%{transform:translateY(-3px);opacity:.6;}40%{transform:translateY(0);opacity:1;}100%{transform:translateY(3px);opacity:.6;}}
@@ -1141,7 +1146,8 @@ html[data-theme="dark"] .rdz .pd-logo-padana{filter:brightness(1.3);}
 @keyframes sunCore{0%,100%{opacity:.8;}50%{opacity:1;}}
 @keyframes ecgRun{0%{stroke-dashoffset:44;}100%{stroke-dashoffset:-44;}}
 @keyframes spStem{0%{transform:scaleY(0);}26%{transform:scaleY(1);}82%{transform:scaleY(1);}100%{transform:scaleY(0);}}
-@keyframes spLeaf{0%,22%{transform:scale(0);opacity:0;}48%{transform:scale(1);opacity:1;}82%{transform:scale(1);opacity:1;}100%{transform:scale(0);opacity:0;}}
+/* le foglie respirano ma restano sempre visibili: sparendo per metà del ciclo l'icona sembrava rotta */
+@keyframes spLeaf{0%,100%{transform:scale(.82);}50%{transform:scale(1);}}
 @keyframes twk1{0%,100%{transform:scale(1);opacity:1;}50%{transform:scale(.55);opacity:.6;}}
 @keyframes twk2{0%,100%{transform:scale(.6);opacity:.6;}50%{transform:scale(1.2);opacity:1;}}
 @keyframes mercRise{0%,100%{transform:scaleY(.5);}50%{transform:scaleY(1);}}
@@ -6990,7 +6996,7 @@ function Oggi({wx,prof,setPg}){
       <div class="phero-grad"></div>
       <div class="phero-top"><span class="hstatus"><i></i>${dateLabel} · Live</span><div class="pdots">${slides.length<2?'':slides.map((_,i)=>html`<span key=${i} class=${'pdot'+(i===slide?' on':'')} onClick=${()=>setSlide(i)}></span>`)}</div></div>
       <div class="phero-bot"><div><div class="phero-h">${salute==null?'Il tuo prato':(salute>=70?'Il tuo prato sta bene':(salute>=50?'Il prato richiede attenzione':'Il prato ha bisogno di cure'))}</div><div class="phero-sub">${[phaseName,prof?.grassMixture||'microterme',(zones.length+' zon'+(zones.length===1?'a':'e'))].filter(Boolean).join(' · ')}</div></div>
-        <div class="ring"><svg viewBox="0 0 96 96"><circle class="ring-bg" cx="48" cy="48" r="40"/><circle class="ring-fill" ref=${heroRef} cx="48" cy="48" r="40"/></svg><div class="ring-in"><span class="ring-n">${salute==null?'—':html`<${Num} end=${salute}/>`}</span><span class="ring-l">Salute<${InfoDot} titolo="Salute del prato" testo="È un punteggio su 100 che riassume la valutazione salvata del prato. Ti aiuta a capire se ci sono aspetti da controllare osservando il giardino. Viene solo dall'analisi AI delle foto: finché non carichi una foto del prato resta vuoto, per non darti un voto inventato."/></span></div></div></div>
+        <div class="ring"><svg viewBox="0 0 96 96"><circle class="ring-bg" cx="48" cy="48" r="40"/><circle class="ring-fill" ref=${heroRef} cx="48" cy="48" r="40"/></svg><div class="ring-in"><span class="ring-n">${salute==null?'—':html`<${Num} end=${salute}/>`}</span><span class="ring-l">Salute</span></div><span class="ring-info"><${InfoDot} titolo="Salute del prato" testo="È un punteggio su 100 che riassume la valutazione salvata del prato. Ti aiuta a capire se ci sono aspetti da controllare osservando il giardino. Viene dall'analisi AI delle foto delle zone (media delle zone analizzate): finché non c'è una valutazione resta vuoto, per non darti un voto inventato."/></span></div></div>
     </div>
     ${consiglioGiorno?html`<button type="button" class="cons-pill fade" onClick=${openS('sh-cons')} aria-label=${'Consiglio del giorno: '+consiglioGiorno}><span class="cons-dot"></span><span class="cons-pt"><b>Consiglio</b>${_cs[0]}</span>${_cs.length>1?html`<span class="cons-more">+${_cs.length-1}</span>`:''}<span class="vchev">${goChev}</span></button>`:''}
 
@@ -7007,7 +7013,7 @@ function Oggi({wx,prof,setPg}){
 
     <div class="card next-card fade" onClick=${()=>{if(nextOp&&!isMech)setSolOp(nextOp);else openS('sh-prossimo')();}}>
       <div class="next"><div class="next-ic">${isMech?html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13M4 16h16M4 16v5M8 16v5M12 16v5M16 16v5M20 16v5"/></svg>`:html`<svg class="ic-spray" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21.5h5.2a2 2 0 0 0 2-2v-6.6a2.6 2.6 0 0 0-2.6-2.6H9a2 2 0 0 0-2 2v7.2a2 2 0 0 0 2 2Z"/><path d="M9.6 10.3V7.4h4v2.9"/><path d="M13.6 7.4h3.3a1.6 1.6 0 0 1 1.6 1.6"/><path d="M7.4 14.6h8.6"/><g fill="currentColor" stroke="none"><circle cx="20.6" cy="6.2" r=".85"/><circle cx="22" cy="7.7" r=".75"/><circle cx="20.9" cy="9.2" r=".7"/></g></svg>`}</div>
-        <div style="flex:1;min-width:0;"><div class="tile-lab" style="margin-bottom:3px;">Prossimo intervento<${InfoDot} titolo="Prossimo intervento" testo="È la prima attività per data che il calendario non segna come completata, includendo gli ultimi 14 giorni. Ti ricorda cosa controllare o organizzare: può essere anche un arretrato recente. Nome, data e dosi vengono dalle operazioni salvate nel piano; verifica le condizioni del prato prima di procedere."/></div>
+        <div style="flex:1;min-width:0;"><div class="tile-lab" style="margin-bottom:3px;display:flex;align-items:center;gap:4px;white-space:nowrap;">Prossimo intervento<${InfoDot} titolo="Prossimo intervento" testo="È la prima attività per data che il calendario non segna come completata, includendo gli ultimi 14 giorni. Ti ricorda cosa controllare o organizzare: può essere anche un arretrato recente. Nome, data e dosi vengono dalle operazioni salvate nel piano; verifica le condizioni del prato prima di procedere."/></div>
           ${nextOp?html`<div class="next-prod">${npTitle}</div>${npDesc?html`<div class="next-s">${npDesc}</div>`:''}<div class="next-meta">${[!isMech&&opDose&&('Dose '+opDose),opArea&&(opArea+' m²')].filter(Boolean).map((x,i,a)=>html`<span>${x}</span>${i<a.length-1?html`<span>·</span>`:''}`)}</div>`:html`<div class="next-prod" style="font-size:16px;">Nessun intervento in programma</div><div class="next-s">Il calendario è libero</div>`}
         </div>${nextDay?html`<div class="next-day"><b>${nextDay.days}</b><span>${nextDay.mon} · ${nextDay.wk}</span></div>`:''}</div>
       <span class="vchev">${goChev}</span>
@@ -7017,9 +7023,9 @@ function Oggi({wx,prof,setPg}){
     <div class="bento fade">
       <div class="tile" onClick=${openS('sh-meteo')}>
         <div class="tile-top"><span class="tile-lab">Meteo</span><span class="tile-ic ic-a"><svg viewBox="0 0 24 24" class="ic-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle class="sun-core" cx="12" cy="12" r="4"/><g class="sun-rays"><line x1="12" y1="2.4" x2="12" y2="4.6"/><line x1="12" y1="19.4" x2="12" y2="21.6"/><line x1="2.4" y1="12" x2="4.6" y2="12"/><line x1="19.4" y1="12" x2="21.6" y2="12"/><line x1="5" y1="5" x2="6.55" y2="6.55"/><line x1="17.45" y1="17.45" x2="19" y2="19"/><line x1="5" y1="19" x2="6.55" y2="17.45"/><line x1="17.45" y1="6.55" x2="19" y2="5"/></g></svg></span></div>
-        <div class="tile-v"><span>${tMax==null?'—':html`<${Num} end=${tMax}/>`}</span><small>°</small></div><div class="tile-s">${wlabel||'Previsioni'}</div><span class="tile-go">${goChev}</span></div>
+        <div class="tile-v"><span>${tMax==null?'—':html`<${Num} end=${tMax}/>`}°</span></div><div class="tile-s">${wlabel||'Previsioni'}</div><span class="tile-go">${goChev}</span></div>
       <div class="tile" onClick=${openS('sh-stato')}>
-        <div class="tile-top"><span class="tile-lab">Stato del prato</span><span class="tile-ic ic-a"><svg viewBox="0 0 24 24" class="ic-ecg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="ecg-line" d="M2 12h4.2l1.6-5.2 2.7 10.4 2.1-7.2 1.5 2h5.9"/></svg></span></div>
+        <div class="tile-top"><span class="tile-lab">Stato del prato</span><span class=${"tile-ic "+(nIssues>0?"ic-a":"ic-g")}><svg viewBox="0 0 24 24" class="ic-ecg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="ecg-line" d="M2 12h4.2l1.6-5.2 2.7 10.4 2.1-7.2 1.5 2h5.9"/></svg></span></div>
         <div class="tile-v txt" style=${statoNoData?'color:var(--t3)':(nIssues>0?'color:var(--amber)':'color:var(--green-deep)')}>${statoNoData?'Da valutare':(nIssues>0?'Attenzione':'Tutto bene')}</div><div class="tile-s">${statoNoData?'Aggiungi foto o misure':(nIssues>0?(nIssues+' parametr'+(nIssues===1?'o':'i')+' da curare'):'Nessuna criticità')}</div><span class="tile-go">${goChev}</span></div>
       <div class="tile" onClick=${openS('sh-gdd')}>
         <div class="tile-top"><span class="tile-lab">GDD<${InfoDot} titolo="GDD · Gradi giorno" testo="I gradi giorno misurano il caldo accumulato sopra la temperatura minima utile alla crescita del prato. Ti aiutano a capire a che punto è la stagione prima di programmare tagli e concimazioni. Il totale viene dalle temperature meteo disponibili e dalla temperatura base impostata nel profilo."/></span><span class="tile-ic ic-g"><svg viewBox="0 0 24 24" class="ic-sprout" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="sp-ground" d="M6 21h12"/><path class="sp-stem" d="M12 21V10.5"/><path class="sp-leafL" d="M12 12.6C8.9 12.6 6.4 10.6 6.4 7 10 7 12 9.2 12 12.6Z"/><path class="sp-leafR" d="M12 11.2C12 8.1 14 6.1 17.6 6.1 17.6 9.5 15.6 11.2 12 11.2Z"/></svg></span></div>
@@ -7106,8 +7112,8 @@ function Meteo2({wx,prof}){
       ${peak!=null?html`<div class="mt-fctext">Massime fino a <b>${peak}°${peakLbl?(' '+peakLbl.toLowerCase()):''}</b>.${heatComing?' Attenzione al caldo in aumento da '+heatDayLbl+'.':' Condizioni stabili.'}</div>`:''}
     </div>
 
-    <div class="card verdict warn fade">
-      <div class="verdict-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h16.9a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><path d="M12 17h.01"/></svg></div>
+    <div class=${"card verdict fade "+(heatComing?"warn":"no")}>
+      <div class="verdict-ic">${heatComing?html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h16.9a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><path d="M12 17h.01"/></svg>`:html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/></svg>`}</div>
       <div style="flex:1;min-width:0;"><div class="verdict-q">Impatto sul prato</div><div class="verdict-a">${heatComing?('Stress termico in arrivo'+(heatDayLbl?' '+heatDayLbl:'')):'Nessuna criticità climatica'}</div></div>
     </div>
 
@@ -7794,7 +7800,7 @@ function Profilo2({prof,wx,setPg,setProf,onResetGarden,onLogout,onDeleteAccount}
     <div class="card fade" style="display:flex;align-items:center;gap:15px;">
       <div class="pavatar">${(name[0]||'?').toUpperCase()}</div>
       <div><div style="font-size:20px;font-weight:800;letter-spacing:-0.4px;">${name}</div>
-        <div style="font-size:12.5px;color:var(--t3);margin-top:3px;">${[city,area?(area+' m²'):''].filter(Boolean).join(' · ')}</div></div>
+        <div style="font-size:12.5px;color:var(--t3);margin-top:3px;">${[city!=='—'?city:'',area?(area+' m²'):''].filter(Boolean).join(' · ')}</div></div>
     </div>
 
     <div class="card fade"><div class="c-eye"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20h10M12 20V11M12 11C12 7 9 5 5 5c0 4 3 6 7 6Z"/></svg> Composizione erba</div>
@@ -8575,7 +8581,7 @@ function BNav({pg,setPg}){
   const plusSvg=html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
   return html`<div class="rdz rdz-navwrap">
     <nav class="nav" ref=${navRef}><span class="nav-lens" ref=${lensRef}></span>
-      ${items.map((n,i)=>html`${i===3?html`<div class="nav-plus" key="navplus" onClick=${()=>setMenu(true)} aria-label="Registra">${plusSvg}</div>`:''}<div key=${n.id} data-tour=${'nav-'+n.id} class=${'nv'+(pg===n.id?' on':'')} onClick=${()=>setPg(n.id)}>${_navSv(n.p)}<span class="nv-l">${n.l}</span></div>`)}
+      ${items.map((n,i)=>html`${i===3?html`<div class="nav-plus" key="navplus" role="button" tabindex="0" onClick=${()=>setMenu(true)} onKeyDown=${e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setMenu(true);}}} aria-label="Registra">${plusSvg}</div>`:''}<div key=${n.id} data-tour=${'nav-'+n.id} class=${'nv'+(pg===n.id?' on':'')} role="button" tabindex="0" aria-label=${n.l} aria-current=${pg===n.id?'page':null} onClick=${()=>setPg(n.id)} onKeyDown=${e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setPg(n.id);}}}>${_navSv(n.p)}<span class="nv-l">${n.l}</span></div>`)}
     </nav>
     ${menu?html`<${RegMenuSheet} onClose=${()=>setMenu(false)} onPick=${(k)=>{setMenu(false);setForm(k);}}/>`:''}
     ${form==='lav'?html`<${RegistraLavorazioneSheet} prof=${prof} onClose=${()=>setForm(null)}/>`:''}
