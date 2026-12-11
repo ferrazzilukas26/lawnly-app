@@ -1556,6 +1556,8 @@ const Home=_ic('M4 10.5 12 3.5l8 7','M6 9.8V20h12V9.8','M10 20v-5.5h4V20');
 
 /* Proxy AI del backend; le credenziali del fornitore restano sul server. */
 /* Verso l'AI parte solo il COMUNE: mai via/civico (l'indirizzo e' una stringa libera dell'utente) ne' le coordinate. */
+/* Voto salute solo se viene davvero dalle foto (analisi zona o diagnosi integrata): i 60/70 dei piani di ripiego erano inventati (feedback Elia 12/2026). */
+function lawnlyHealthScore(d){if(!d||!d.analisi||typeof d.analisi.salute_score!=='number')return null;const real=(d.zoneScores&&Object.keys(d.zoneScores).length)||(d.integratedDiagnosis&&typeof d.integratedDiagnosis.salute_score==='number');return real?Math.round(d.analisi.salute_score):null;}
 function lawnlyAiPlace(p){const raw=String((p&&(p.city||p.location))||'');const seg=raw.split(',').map(x=>x.trim()).filter(x=>x&&!/\d/.test(x)&&!/^(via|viale|v\.le|piazza|p\.za|corso|c\.so|strada|vicolo|largo|localit)/i.test(x));return seg.length?seg[0]:'?';}
 const AI_PROXY_URL = (window.LAWNLY_API_BASE||'')+'/api/ai';  // Vercel Function -> Anthropic (Haiku) + wx-proxy
 
@@ -4815,6 +4817,11 @@ function validateOperation(newEv,allEvs,catalog,wx,grassType){
       if(c)errors.push('Scarificatura e arieggiatura non possono essere eseguite entro 21 giorni (rilevato: '+(Math.abs((c.week||0)-week))+' sett.). Lascia riprendere il prato.');
     }
   }
+  // B.6 — Lavorazione meccanica dopo una concimazione: asporta il concime (feedback Elia 12/2026)
+  {const isMechOp=e=>e.category==='meccanica'&&/arieg|scarif|verticut|carot|foratur/i.test(e.name||e.title||'');
+   const t=e=>new Date(e.date||e.dt).getTime();
+   if(isMechOp(newEv)&&nearby(3).some(e=>e.category==='concimazione'&&t(e)<t(newEv)))warnings.push('Nelle 3 settimane prima c\'è una concimazione: la lavorazione meccanica porterebbe via il concime. Meglio farla prima di concimare.');
+   if(newEv.category==='concimazione'&&nearby(3).some(e=>isMechOp(e)&&t(e)>t(newEv)))warnings.push('Nelle 3 settimane dopo c\'è una lavorazione meccanica che porterebbe via il concime: anticipala prima della concimazione.');}
   // B.3 — Max 2 meccaniche per mese
   if(newEv.category==='meccanica'&&month>0){
     const same=(allEvs||[]).filter(e=>e.id!==newEv.id&&e.category==='meccanica'&&e.year===newEv.year&&(e.month||0)===month);
@@ -4989,9 +4996,9 @@ function generateFallbackPlan(gardenData,profile){
   const matchFn=window.__LAWNLY_MATCH__;
 
   const templates=grassType==='microterme'?[
+    {month:3, week:9, category:'meccanica',      name:'Arieggiatura o verticut (se serve, prima del concime)',type:'arieggiatura'},
     {month:3, week:10,category:'concimazione',   name:'Partenza primaverile',   family:'spinta_vegetativa',  dose:30},
-    {month:4, week:15,category:'meccanica',      name:'Arieggiatura primaverile',type:'arieggiatura'},
-    {month:5, week:19,category:'concimazione',   name:'Mantenimento maggio',    family:'mantenimento',       dose:25},
+        {month:5, week:19,category:'concimazione',   name:'Mantenimento maggio',    family:'mantenimento',       dose:25},
     {month:6, week:23,category:'biostimolazione',name:'Biostimolante estate',   family:'biostimolante',      dose:30},
     {month:7, week:27,category:'concimazione',   name:'Potassica estiva',       family:'resistenza_stress',  dose:25},
     {month:9, week:36,category:'concimazione',   name:'Ripresa autunnale',      family:'spinta_vegetativa',  dose:30},
@@ -5134,10 +5141,11 @@ REGOLE PIANO:
    - NON ripetere lo stesso prodotto a distanza inferiore a 4 settimane
    - Distribuisci le operazioni in modo UNIFORME sull'anno: evita concentrazioni di 3+ operazioni in 2-3 settimane consecutive
 6. Lavorazioni meccaniche — FINESTRE STAGIONALI TASSATIVE (non derogabili):
-   - ARIEGGIATURA/VERTICUT: SOLO pre-estate (aprile–maggio, settimane 14-21) O post-estate (settembre–ottobre, settimane 36-43). MAI in giugno-luglio-agosto: il prato è già sotto stress termico, la lavorazione meccanica aggressiva in estate causa danni permanenti. MAI in inverno (novembre-febbraio).
+   - ARIEGGIATURA/VERTICUT: SOLO in ripresa primaverile (fine febbraio–maggio, settimane 9-21) O post-estate (settembre–ottobre, settimane 36-43). MAI in giugno-luglio-agosto: il prato è già sotto stress termico, la lavorazione meccanica aggressiva in estate causa danni permanenti. MAI in inverno (novembre-febbraio).
    - TOP DRESSING: subito dopo arieggiatura primaverile (maggio) o autunnale (settembre/ottobre). 1 volta/anno.
    - RISEMINA: solo autunno (settembre-ottobre) per microterme, o primavera (marzo-aprile) per macroterme. MAI in estate.
    - SCARIFICATURA: solo pre-stagione (marzo-aprile) o post-estate (settembre). MAI in estate o inverno.
+   - ORDINE CON IL CONCIME (tassativo): ogni arieggiatura/carotatura/verticut/scarificatura va 1-2 settimane PRIMA della concimazione azotata di ripresa (primaverile e autunnale), MAI nelle 3 settimane dopo una concimazione: asporterebbe il concime appena dato. Nel campo notes scrivi quando serve (feltro > 1 cm, terreno compatto, ristagni).
    Totale meccaniche: 2 arieggiature + 1 top dressing + risemina se necessaria (opzionale)
 
 FORMATO OUTPUT OBBLIGATORIO (SOLO JSON, NESSUN ALTRO TESTO):
@@ -6234,7 +6242,7 @@ SCHEDA PRATO:
 • Superficie: ${prof.totalArea||0}m² · Erba: ${prof.grassMixture||'microterme'} (${prof.grassComposition||''})
 • Zone: ${(prof.zones||[]).map(z=>`${z.name} ${z.area}m² ${z.exposure}`).join(', ')||'—'}
 • GDD ${yr}: ${gdd} (${phase.e} ${phase.n}) · T suolo: ${t.tsoilEst||'—'}°C · ${moName} ${yr}
-${diag?.analisi?`• Diagnosi: ${diag.analisi.stato_generale} (score ${diag.analisi.salute_score}/100)\n• Urgenza identificata: ${diag.analisi.operazione_top}`:''}
+${diag?.analisi?`• Diagnosi: ${diag.analisi.stato_generale} ${lawnlyHealthScore(diag)!=null?'(score '+lawnlyHealthScore(diag)+'/100)':''}\n• Urgenza identificata: ${diag.analisi.operazione_top}`:''}
 
 Struttura la risposta ESATTAMENTE così (usa questa formattazione):
 
@@ -6365,7 +6373,7 @@ function Prato({prof,wx}){
   const soilData=S.get('dss_soil_data',[])||[];
   const zonePhotos=S.get('dss_zone_photos',{})||{};
   const diag=S.get('dss_diagnosis_data',null);
-  const overall=(diag&&diag.analisi&&typeof diag.analisi.salute_score==='number')?Math.round(diag.analisi.salute_score):null;
+  const overall=lawnlyHealthScore(diag);
   const zones=(prof&&prof.zones&&prof.zones.length)?prof.zones:[{id:'A',name:'Zona A',exposure:'',area:0}];
   const [selSoil,setSelSoil]=useState(zones[0]?.id||'A');
   const [sheetZone,setSheetZone]=useState(null);
@@ -6462,7 +6470,7 @@ async function lawnlyReportAi(text){
 function DottorVerdeChat({prof,wx,onClose}){
   const zones=(prof&&prof.zones&&prof.zones.length)?prof.zones:[{id:'A',name:'Zona A'}];
   const nm=(prof&&(prof.userName||prof.gardenName||prof.ownerName))||'';
-  const salute=(()=>{try{const d=S.get('dss_diagnosis_data',null);return d&&d.analisi&&d.analisi.salute_score!=null?d.analisi.salute_score:null;}catch(e){return null;}})();
+  const salute=lawnlyHealthScore(S.get('dss_diagnosis_data',null));
   const greet='Ciao '+(nm||'')+', sono il Dottor Verde 🌱 Chiedimi quello che vuoi sul tuo prato, oppure carica una foto col tasto 📷 e dimmi la zona: la salvo in "Il mio prato" e te la analizzo.';
   // Una sola conversazione col Dottor Verde: sheet e pagina Consulente condividono
   // dss_consultant_chat (feedback Elia: "sembrano due cose distinte, dev'essere uno specchio")
@@ -6489,8 +6497,9 @@ function DottorVerdeChat({prof,wx,onClose}){
     const evs=(S.get('dss_calendar_events',[])||[]).filter(e=>e&&!e.done&&e.status!=='completato').slice(0,8).map(e=>'- '+(e.name||e.title||'op')+' · '+(e.date||'')+(e.product?(' · '+e.product):'')).join('\n');
     const irr=(S.get('dss_irrigation_history',[])||[]).slice(0,3).map(h=>'- '+String(h.timestamp||'').slice(0,10)+' · '+(h.totalLiters||0)+'L').join('\n');
     return 'Sei il Dottor Verde, agronomo esperto di prati. Rispondi SEMPRE in italiano, conciso, pratico e concreto. Usa il contesto reale dell\'utente.\n'+
+      'Prima di una concimazione azotata di ripresa (primavera o fine estate) chiedi SEMPRE se servono lavorazioni meccaniche: arieggiatura, carotatura, verticut/scarifica (feltro oltre 1 cm, terreno compatto, ristagni, muschio). Vanno fatte PRIMA del concime, mai nelle 3 settimane dopo: porterebbero via il prodotto appena distribuito.\n'+
       'Non nominare né dosare prodotti fitosanitari (fungicidi, insetticidi, diserbanti): spiega il rischio e rimanda all\'etichetta e a un tecnico. Sei un assistente basato su intelligenza artificiale: se serve, dillo.\n'+
-      '<contesto>\nPrato: '+((prof&&prof.grassMixture)||'microterme')+' · '+zones.length+' zone · '+((prof&&prof.totalArea)||'?')+' m²\n'+
+      '<contesto>\nOggi: '+new Date().toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+' (le operazioni del piano sotto sono FUTURE, non è già quel giorno)\nPrato: '+((prof&&prof.grassMixture)||'microterme')+' · '+zones.length+' zone · '+((prof&&prof.totalArea)||'?')+' m²\n'+
       'Località: '+lawnlyAiPlace(prof)+'\nGDD '+new Date().getFullYear()+': '+((wx&&wx.gddTotal!=null)?Math.round(wx.gddTotal):'?')+'\n'+
       'Salute prato: '+(salute!=null?(salute+'/100'):'n/d')+'\n</contesto>\n'+
       '<piano_prossime_operazioni>\n'+(evs||'(nessuna pianificata)')+'\n</piano_prossime_operazioni>\n'+
@@ -6595,7 +6604,7 @@ function SlideI({mode,target,cls}){
 function Oggi({wx,prof,setPg}){
   useZonePhotoRefresh();
   const diag=S.get('dss_diagnosis_data',null);
-  const salute=(diag&&diag.analisi&&typeof diag.analisi.salute_score==='number')?Math.round(diag.analisi.salute_score):null;
+  const salute=lawnlyHealthScore(diag);
   const soilData=S.get('dss_soil_data',[])||[];
   const photosObj=S.get('dss_zone_photos',{})||{};
   const zones=(prof&&prof.zones&&prof.zones.length)?prof.zones:[{id:'A'}];
@@ -6663,7 +6672,7 @@ function Oggi({wx,prof,setPg}){
   const fcDays=(n)=>fc.slice(0,n).map((d,i)=>{const dt=new Date(d.date||d.dt||Date.now());const lbl=i===0?'Oggi':dt.toLocaleDateString('it-IT',{weekday:'short'}).replace('.','').replace(/^./,c=>c.toUpperCase());return{lbl,dd:dt.getDate()+'/'+(dt.getMonth()+1),t:Math.round(d.tmax),mm:(d.precipitation??d.rain??0),kind:_wxIcon(d.weathercode??d.weather_code,d.precipitation??d.rain)};});
 
   const nextOp=(()=>{const evs=S.get('dss_calendar_events',[])||[];const cutoff=new Date(Date.now()-14*86400000).toISOString().slice(0,10);const fut=evs.filter(e=>e&&(e.date||e.dt)&&(e.date||e.dt).slice(0,10)>=cutoff&&!e.done&&!e.completed&&e.status!=='completato').sort((a,b)=>((a.date||a.dt)).localeCompare(b.date||b.dt));return fut[0]||null;})();
-  const nextDay=(()=>{if(!nextOp)return null;const d=new Date((nextOp.date||nextOp.dt));return{wd:d.toLocaleDateString('it-IT',{weekday:'short'}).toUpperCase().slice(0,3),wk:'S.'+Math.ceil(((d-new Date(d.getFullYear(),0,1))/86400000+1)/7),full:d.toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})};})();
+  const nextDay=(()=>{if(!nextOp)return null;const d=new Date((nextOp.date||nextOp.dt));if(isNaN(d))return null;const a=new Date(d);a.setDate(d.getDate()-((d.getDay()+6)%7));const b=new Date(a);b.setDate(a.getDate()+6);const M=x=>x.toLocaleDateString('it-IT',{month:'long'});const same=a.getMonth()===b.getMonth();return{days:a.getDate()+'–'+b.getDate(),mon:same?M(a).slice(0,3):(M(a).slice(0,3)+'/'+M(b).slice(0,3)),wk:'S.'+Math.ceil(((d-new Date(d.getFullYear(),0,1))/86400000+1)/7),range:same?(a.getDate()+'–'+b.getDate()+' '+M(a)):(a.getDate()+' '+M(a)+' – '+b.getDate()+' '+M(b))};})();
 
   const goChev=html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
   const closeX=html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
@@ -6762,7 +6771,7 @@ function Oggi({wx,prof,setPg}){
         if(isFinite(_minF)&&_minF<=_thr)parts.push('❄️ Rischio winterkill: minime a '+_minF+'°C nei prossimi giorni (soglia '+_thr+'°C per il tuo prato). Evita traffico e lavorazioni finché non risale.');
       }
     }catch(e){}
-    if(nextOp)parts.push('Prossimo intervento: '+(npTitle||'da pianificare')+(nextDay?(' ('+nextDay.wd.toLowerCase()+')'):'')+'.');
+    if(nextOp)parts.push('Prossimo intervento: '+(npTitle||'da pianificare')+(nextDay?(' (settimana '+nextDay.range+')'):'')+'.');
     return parts.join(' ');
   })();
   const _cs=consiglioGiorno?(consiglioGiorno.match(/.+?[.!](?=\s|$)/g)||[consiglioGiorno]).map(x=>x.trim()):[];
@@ -6844,7 +6853,7 @@ function Oggi({wx,prof,setPg}){
       ${nextOp&&!isMech?html`<button class="dt-goto" style="margin-top:12px;" onClick=${()=>{closeS();setSolOp(nextOp);}}>Prodotti per «${nextOp.name||nextOp.title||nextOp.product||'il prossimo intervento'}» ${goChev}</button>`:''}
       <button class="dt-goto dt-ghost" style="margin-top:12px;" onClick=${openS('sh-ai')}>Chiedi al Dottor Verde ${goChev}</button></div>`},
     'sh-prossimo':{title:'Prossimo intervento',body:nextOp?html`<div>
-      <div style="font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--amber);">${nextDay?('Questa settimana · '+nextDay.wk+' · '+nextDay.full.split(' ')[0]):'In programma'}</div>
+      <div style="font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--amber);">${nextDay?('Settimana '+nextDay.range+' · '+nextDay.wk):'In programma'}</div>
       <div style="font-size:21px;font-weight:800;letter-spacing:-.4px;color:var(--ink);margin:6px 0 8px;">${nextOp.name||nextOp.title||nextOp.product||'Operazione'}</div>
       <div class="dt-note" style="margin-top:0;">${isMech?npDesc:(nextOp.note||nextOp.description||nextOp.category||'')}</div>
       <div style="margin-top:14px;">
@@ -6874,7 +6883,7 @@ function Oggi({wx,prof,setPg}){
       <div class="phero-grad"></div>
       <div class="phero-top"><span class="hstatus"><i></i>${dateLabel} · Live</span><div class="pdots">${slides.length<2?'':slides.map((_,i)=>html`<span key=${i} class=${'pdot'+(i===slide?' on':'')} onClick=${()=>setSlide(i)}></span>`)}</div></div>
       <div class="phero-bot"><div><div class="phero-h">${salute==null?'Il tuo prato':(salute>=75?'Il tuo prato sta bene':(salute>=50?'Il prato richiede attenzione':'Il prato ha bisogno di cure'))}</div><div class="phero-sub">${[phaseName,prof?.grassMixture||'microterme',(zones.length+' zon'+(zones.length===1?'a':'e'))].filter(Boolean).join(' · ')}</div></div>
-        <div class="ring"><svg viewBox="0 0 96 96"><circle class="ring-bg" cx="48" cy="48" r="40"/><circle class="ring-fill" ref=${heroRef} cx="48" cy="48" r="40"/></svg><div class="ring-in"><span class="ring-n">${salute==null?'—':html`<${Num} end=${salute}/>`}</span><span class="ring-l">Salute<${InfoDot} titolo="Salute del prato" testo="È un punteggio su 100 che riassume la valutazione salvata del prato. Ti aiuta a capire se ci sono aspetti da controllare osservando il giardino. Viene dalla diagnosi e dalle analisi AI delle foto disponibili; in attesa di una diagnosi può essere un valore iniziale, non una misura aggiornata in tempo reale."/></span></div></div></div>
+        <div class="ring"><svg viewBox="0 0 96 96"><circle class="ring-bg" cx="48" cy="48" r="40"/><circle class="ring-fill" ref=${heroRef} cx="48" cy="48" r="40"/></svg><div class="ring-in"><span class="ring-n">${salute==null?'—':html`<${Num} end=${salute}/>`}</span><span class="ring-l">Salute<${InfoDot} titolo="Salute del prato" testo="È un punteggio su 100 che riassume la valutazione salvata del prato. Ti aiuta a capire se ci sono aspetti da controllare osservando il giardino. Viene solo dall'analisi AI delle foto: finché non carichi una foto del prato resta vuoto, per non darti un voto inventato."/></span></div></div></div>
     </div>
     ${consiglioGiorno?html`<button type="button" class="cons-pill fade" onClick=${openS('sh-cons')} aria-label=${'Consiglio del giorno: '+consiglioGiorno}><span class="cons-dot"></span><span class="cons-pt"><b>Consiglio</b>${_cs[0]}</span>${_cs.length>1?html`<span class="cons-more">+${_cs.length-1}</span>`:''}<span class="vchev">${goChev}</span></button>`:''}
 
@@ -6893,7 +6902,7 @@ function Oggi({wx,prof,setPg}){
       <div class="next"><div class="next-ic">${isMech?html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13M4 16h16M4 16v5M8 16v5M12 16v5M16 16v5M20 16v5"/></svg>`:html`<svg class="ic-spray" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21.5h5.2a2 2 0 0 0 2-2v-6.6a2.6 2.6 0 0 0-2.6-2.6H9a2 2 0 0 0-2 2v7.2a2 2 0 0 0 2 2Z"/><path d="M9.6 10.3V7.4h4v2.9"/><path d="M13.6 7.4h3.3a1.6 1.6 0 0 1 1.6 1.6"/><path d="M7.4 14.6h8.6"/><g fill="currentColor" stroke="none"><circle cx="20.6" cy="6.2" r=".85"/><circle cx="22" cy="7.7" r=".75"/><circle cx="20.9" cy="9.2" r=".7"/></g></svg>`}</div>
         <div style="flex:1;min-width:0;"><div class="tile-lab" style="margin-bottom:3px;">Prossimo intervento<${InfoDot} titolo="Prossimo intervento" testo="È la prima attività per data che il calendario non segna come completata, includendo gli ultimi 14 giorni. Ti ricorda cosa controllare o organizzare: può essere anche un arretrato recente. Nome, data e dosi vengono dalle operazioni salvate nel piano; verifica le condizioni del prato prima di procedere."/></div>
           ${nextOp?html`<div class="next-prod">${npTitle}</div>${npDesc?html`<div class="next-s">${npDesc}</div>`:''}<div class="next-meta">${[!isMech&&opDose&&('Dose '+opDose),opArea&&(opArea+' m²')].filter(Boolean).map((x,i,a)=>html`<span>${x}</span>${i<a.length-1?html`<span>·</span>`:''}`)}</div>`:html`<div class="next-prod" style="font-size:16px;">Nessun intervento in programma</div><div class="next-s">Il calendario è libero</div>`}
-        </div>${nextDay?html`<div class="next-day"><b>${nextDay.wd}</b><span>${nextDay.wk}</span></div>`:''}</div>
+        </div>${nextDay?html`<div class="next-day"><b>${nextDay.days}</b><span>${nextDay.mon} · ${nextDay.wk}</span></div>`:''}</div>
       <span class="vchev">${goChev}</span>
     </div>
     ${solOp?html`<${SolutionsSheet} op=${solOp} onClose=${()=>setSolOp(null)} onChanged=${()=>setHistTick(t=>t+1)}/>`:''}
@@ -7366,6 +7375,16 @@ function ScortaSheet({p,onClose}){
     whLogUse(p.id,[p.brand,p.name].filter(Boolean).join(' '),unit,usato,'Consumo a mano',null);
     sync();setQty('');setMsg('Scalati '+usato+' '+unit+' dalla confezione più vecchia.');
   };
+  const imposta=()=>{
+    const v=parseFloat((qty||'').toString().replace(',','.'));
+    if(!(v>=0)||qty===''){setMsg('Scrivi quanto prodotto hai adesso in tutto.');return;}
+    if(v>have){setMsg('Per avere più prodotto di prima usa «Aggiungi».');return;}
+    if(v===have){setMsg('La quantità è già questa.');return;}
+    let res;
+    try{res=wfFifoUse(whProducts(),p.id,have-v,unit);}catch(e){setMsg(e.message||'Quantità non compatibile con le confezioni.');return;}
+    S.set('dss_warehouse_v2',res.products);
+    sync();setQty('');setMsg('Ora in magazzino: '+v+' '+unit+'.');
+  };
   const rimuovi=()=>{
     if(typeof window!=='undefined'&&!window.confirm('Togliere questo prodotto dal magazzino? Le giacenze registrate vanno perse.'))return;
     S.set('dss_warehouse_v2',whProducts().filter(x=>x&&x.id!==p.id));
@@ -7380,6 +7399,7 @@ function ScortaSheet({p,onClose}){
           <div class="cen-field"><label>Confezione</label><div class="cen-val">${p.format||(p.sizeEach?(p.sizeEach+' '+unit):'—')}</div></div></div>
         <div class="cen-field"><label for="scorta-qty">Quantità (${unit})</label><input id="scorta-qty" class="cen-inp" type="text" inputmode="decimal" placeholder="0" value=${qty} onInput=${e=>{setQty(e.target.value);setMsg('');}}/></div>
         <div class="cen-actions"><button type="button" class="dt-goto" onClick=${aggiungi}>Aggiungi</button><button type="button" class="dt-goto" onClick=${usa}>Usa (dalla più vecchia)</button></div>
+        <button type="button" class="dt-goto dt-ghost" style="margin-top:8px;" onClick=${imposta}>Ne ho ancora questa quantità (correggi)</button>
         ${msg?html`<p class="dt-note" role="status">${msg}</p>`:html`<p class="dt-note">Il consumo parte sempre dalla confezione aperta da più tempo. Le operazioni del piano scalano il magazzino da sole: questo serve per i consumi fuori piano.</p>`}
         <button type="button" class="dt-goto dt-ghost" onClick=${rimuovi}>Togli dal magazzino</button>
       </div>
@@ -7507,8 +7527,8 @@ function ProAccountCard(){
       <div style="min-width:0;flex:1">
         <div class="k" style="font-weight:700;color:var(--ink)">Analisi AI delle foto</div>
         <div class="k" style="margin-top:2px">Quando è attiva, le foto del prato vengono inviate al fornitore di AI per il consiglio agronomico. Da spenta, le foto restano salvate senza essere analizzate.</div>
+        <div class="k" style="margin-top:6px">Alla chat e ai piani cure inviamo solo comune, superficie, zone, misure e operazioni: mai indirizzo preciso, coordinate o email.</div>
       </div>
-    <div class="k" style="margin:2px 0 8px">Alla chat e ai piani cure inviamo solo comune, superficie, zone, misure e operazioni: mai indirizzo preciso, coordinate o email.</div>
       <button type="button" class=${'fswitch'+(aiPhoto?' on':'')} role="switch" aria-checked=${!!aiPhoto}
         aria-label="Analisi AI delle foto" onClick=${()=>setAiPhoto(setAiPhotoConsent(!aiPhoto))}>
         <span class="fswitch-t">${aiPhoto?'Attiva':'Spenta'}</span><span class="sw" aria-hidden="true"><i></i></span>
@@ -7965,10 +7985,11 @@ function lawnlySolutions(op,prof,n){
   ranked.forEach(r=>{if(out.length<n&&!out.includes(r.p))out.push(r.p);});
   return out.map(p=>({p,s:score(p)})).sort((a,b)=>b.s-a.s).map(r=>r.p);
 }
-function lawnlyWhAdd(p,f,nPack){
+function lawnlyWhAdd(p,f,nPack,openFrac=1){
   const parsed=whFormat(f);const each=parsed.size,u=parsed.unit;
-  const packages=Array.from({length:nPack},(_,k)=>({id:Date.now()+k,size:each,unit:u,qty:each,remaining_qty:each,added_date:new Date().toISOString()}));
-  const entry={id:'wh_'+Date.now(),productId:p.id||null,name:p.name,brand:p.brand,category:p.type,unit:u,format:f.label||(each+' '+u),formatSku:f.sku||null,sizeEach:each,packages,qty:each*nPack};
+  // l'ultima confezione può essere già aperta: ne resta openFrac (1 = piena)
+  const packages=Array.from({length:nPack},(_,k)=>{const r=k===nPack-1?+(each*openFrac).toFixed(3):each;return{id:Date.now()+k,size:each,unit:u,qty:each,remaining_qty:r,added_date:new Date().toISOString()};});
+  const entry={id:'wh_'+Date.now(),productId:p.id||null,name:p.name,brand:p.brand,category:p.type,unit:u,format:f.label||(each+' '+u),formatSku:f.sku||null,sizeEach:each,packages,qty:packages.reduce((t,k)=>t+k.remaining_qty,0)};
   S.set('dss_warehouse_v2',whAddPackages(whProducts(),entry));
   try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
 }
@@ -8095,7 +8116,8 @@ function AggiungiProdottoSheet({onClose}){
   },[]);
   const items=cat.map(p=>{const name=p.name||p.label||'Prodotto';const brand=p.brand||p.marca||(name.split(' ')[0]);const type=p.type||p.subtype||p.category||'';const formats=(p.formats&&p.formats.length)?p.formats:[{label:(p.size?(p.size+' '+(p.unit||'')):'Confezione'),size:p.size||1,unit:p.unit||'conf'}];const fmt=(formats[0]&&(formats[0].label||(formats[0].size+' '+formats[0].unit)))||'';const desc=p.notes||p.description||[p.npkLabel||p.npk,p.slowRelease&&'a cessione lenta',p.organic&&'organico'].filter(Boolean).join(' · ')||'';
     return {name,brand,type,formats,fmt,desc,image:p.image,url:p.url,cat:_catFromType(type+' '+name),pid:p.id};})
-    .filter(i=>!window.LAWNLY_PARTNER||i.brand===window.LAWNLY_PARTNER);
+    .filter(i=>!window.LAWNLY_PARTNER||i.brand===window.LAWNLY_PARTNER)
+    .sort((a,b)=>(b.brand==='Padana Sementi')-(a.brand==='Padana Sementi'));
   const brands=['Tutte',...[...new Set(items.map(i=>i.brand))].slice(0,6)];
   const [brand,setBrand]=useState('Tutte');
   const [q,setQ]=useState('');
@@ -8105,6 +8127,7 @@ function AggiungiProdottoSheet({onClose}){
   const [sel,setSel]=useState(null);
   const [qty,setQty]=useState('1');
   const [selFmt,setSelFmt]=useState(0);
+  const [frac,setFrac]=useState(1);
   const [saved,setSaved]=useState(false);
   const tipi=['Tutti',...[...new Set(items.map(i=>i.type).filter(Boolean))]];
   const qq=q.trim().toLowerCase();
@@ -8116,7 +8139,7 @@ function AggiungiProdottoSheet({onClose}){
     if(selFmt===-1&&!(cz>0)){alert('Scrivi la grammatura della confezione (es. 7,5).');return;}
     const f=selFmt===-1?{size:cz,unit:base.unit,label:(cz.toLocaleString('it-IT')+' '+base.unit+' (altra confezione)')}:((sel.formats||[])[selFmt]||base);
     const nPack=Math.max(1,Math.round(parseFloat((qty||'1').replace(',','.'))||1));
-    try{lawnlyWhAdd({id:sel.pid,name:sel.name,brand:sel.brand,type:sel.type},f,nPack);}catch(e){alert(e.message);return;}
+    try{lawnlyWhAdd({id:sel.pid,name:sel.name,brand:sel.brand,type:sel.type},f,nPack,frac);}catch(e){alert(e.message);return;}
     try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
     setSaved(true);
   };
@@ -8128,7 +8151,7 @@ function AggiungiProdottoSheet({onClose}){
       <div class="sh-head"><div class="sh-title">${sel?'Aggiungi a magazzino':'Catalogo prodotti'}</div><div class="sh-x" onClick=${()=>sel?setSel(null):onClose()}>${closeX}</div></div>
       <div class="sh-body">
         ${saved?html`<div style="text-align:center;padding:30px 0;"><div style="font-size:40px;color:var(--green);">✓</div><div style="font-size:15px;font-weight:800;margin-top:8px;">Aggiunto al tuo magazzino</div>
-          <button class="sh-save" style="margin-top:18px;" onClick=${()=>{setSaved(false);setSel(null);setCustom('');setSelFmt(0);}}>Aggiungi un altro prodotto</button>
+          <button class="sh-save" style="margin-top:18px;" onClick=${()=>{setSaved(false);setSel(null);setCustom('');setSelFmt(0);setFrac(1);}}>Aggiungi un altro prodotto</button>
           <button class="dt-goto dt-ghost" style="margin-top:8px;" onClick=${onClose}>Ho finito</button></div>`
         :sel?(()=>{
           const full=(window.__LAWNLY_GET_PRODUCT__&&window.__LAWNLY_GET_PRODUCT__(sel.pid))||{};
@@ -8150,16 +8173,18 @@ function AggiungiProdottoSheet({onClose}){
           ${selFmt===-1?html`<input class="finput" style="margin-top:8px;" type="text" inputmode="decimal" placeholder=${'Quanti '+((fmts[0]||{}).unit||'kg')+' contiene la confezione?'} value=${custom} onInput=${e=>setCustom(e.target.value)}/>`:''}
           <div class="ap-sec">Quante confezioni hai</div>
           <div class="ap-qty"><button type="button" aria-label="Una confezione in meno" disabled=${q<=1} onClick=${()=>setQty(String(Math.max(1,q-1)))}>−</button><input type="text" inputmode="numeric" aria-label="Numero di confezioni" value=${qty} onInput=${e=>setQty(e.target.value.replace(/[^0-9]/g,''))}/><button type="button" aria-label="Una confezione in più" onClick=${()=>setQty(String(q+1))}>+</button></div>
+          <div class="ap-sec">${q>1?'Una è già aperta?':'È già aperta?'}</div>
+          <div class="fchips">${[[1,'No, è piena'],[.75,'Ne resta ¾'],[.5,'Metà'],[.25,'Ne resta ¼']].map(([v,l])=>html`<span key=${v} role="button" class=${'fchip'+(frac===v?' on':'')} onClick=${()=>setFrac(v)}>${l}</span>`)}</div>
           ${isP?html`<button class="dt-goto dt-ghost" style="margin-top:14px;" onClick=${()=>lawnlyBuyPadana({name:sel.name,id:sel.pid,url:sel.url})}>${'Acquista su '+sel.brand+' ↗'}</button>
           <div style="font-size:11px;color:var(--t3);text-align:center;margin-top:6px;">Link di affiliazione: riceviamo una commissione, senza costi per te.</div>`:(sel.url?html`<button class="sol-link" style="margin-top:12px;" onClick=${()=>lawnlyOpenExt(sel.url)}>Scheda del produttore ↗</button>`:'')}
-          <div class="ap-bar"><div class="ap-tot"><small>Totale a magazzino</small><b>${parsed.size>0?(parsed.size*q).toLocaleString('it-IT')+' '+parsed.unit:'—'}</b>${parsed.size>0?html`<span>${q} × ${parsed.size.toLocaleString('it-IT')} ${parsed.unit}</span>`:''}</div><button type="button" class="ap-cta" onClick=${add}>Aggiungi al magazzino</button></div>
+          <div class="ap-bar"><div class="ap-tot"><small>Totale a magazzino</small><b>${parsed.size>0?(+(parsed.size*(q-1+frac)).toFixed(3)).toLocaleString('it-IT')+' '+parsed.unit:'—'}</b>${parsed.size>0?html`<span>${q} × ${parsed.size.toLocaleString('it-IT')} ${parsed.unit}</span>`:''}</div><button type="button" class="ap-cta" onClick=${add}>Aggiungi al magazzino</button></div>
         </div>`;})()
         :html`<div>
           <p class="cat-intro">Tutti i prodotti presenti in Lawnly, con le confezioni in vendita. Cerca quello che hai in casa, scegli la confezione e quante ne hai.</p>
           <input class="finput" type="search" placeholder="Cerca per nome o marca…" value=${q} onInput=${e=>setQ(e.target.value)} style="margin-bottom:10px;"/>
           <div class="cat-filter" style="margin-bottom:6px;">${tipi.map(t=>html`<span key=${t} class=${'fchip'+(tipo===t?' on':'')} onClick=${()=>setTipo(t)}>${t==='Tutti'?'Tutti i tipi':t}</span>`)}</div>
           <div class="cat-filter">${brands.map(b=>html`<span key=${b} class=${'fchip'+(brand===b?' on':'')+(__LAWNLY_IS_PARTNER__(b)?' brand-chip':'')} aria-label=${b} onClick=${()=>setBrand(b)}>${__LAWNLY_IS_PARTNER__(b)?html`<img src="padana-logo.png" alt=${b}/>`:b}</span>`)}</div>
-          ${list.length?html`<div class="ap-grid">${list.map((p,i)=>html`<button type="button" class="ap-card" key=${p.pid||i} onClick=${()=>{setSel(p);setQty('1');setSelFmt(0);}}>
+          ${list.length?html`<div class="ap-grid">${list.map((p,i)=>html`<button type="button" class="ap-card" key=${p.pid||i} onClick=${()=>{setSel(p);setQty('1');setSelFmt(0);setFrac(1);}}>
               <div class=${'ap-thumb'+(p.image?'':' noimg')}>${p.image?html`<img src=${p.image} alt=${[p.brand,p.name].filter(Boolean).join(' ')} loading="lazy" decoding="async"/>`:html`<span class=${'ap-ph '+p.cat}>${_mSvg2(p.cat)}</span>`}${ownedIds.has(p.pid)?html`<span class="ap-own">✓ Ce l'hai</span>`:''}</div>
               <div class="ap-cb">${p.brand}</div><div class="ap-cn">${p.name}</div><div class="ap-cm">${[p.type,(p.formats&&p.formats.length>1?(p.formats.length+' confezioni'):p.fmt)].filter(Boolean).join(' · ')}</div></button>`)}</div>`
             :html`<div class="zp-empty">Catalogo non disponibile.</div>`}
@@ -8197,13 +8222,14 @@ function OnboardingNew({onComplete}){
   const rmPhoto=(zid,id)=>setObPhotos(p=>({...p,[zid]:(p[zid]||[]).filter(x=>x.id!==id)}));
   const photoCount=Object.values(obPhotos).reduce((s,a)=>s+(a?a.length:0),0);
   const [sugg,setSugg]=useState([]);const [searching,setSearching]=useState(false);const tRef=useRef(null);
-  const searchAddr=(val)=>{up('address',val);if(tRef.current)clearTimeout(tRef.current);if(!val||val.length<3){setSugg([]);return;}setSearching(true);tRef.current=setTimeout(async()=>{try{const r=await fetch('https://nominatim.openstreetmap.org/search?q='+encodeURIComponent(val)+'&format=json&limit=6&addressdetails=1&accept-language=it');const j=await r.json();setSugg(Array.isArray(j)?j:[]);}catch(e){setSugg([]);}setSearching(false);},380);};
-  const pickSugg=(s)=>{up('address',(s.display_name||'').split(',').slice(0,3).join(', '));up('lat',+(+s.lat).toFixed(4));up('lon',+(+s.lon).toFixed(4));setSugg([]);};
+  const searchAddr=(val)=>{up('address',val);up('addrParts',null);if(tRef.current)clearTimeout(tRef.current);if(!val||val.length<3){setSugg([]);return;}setSearching(true);tRef.current=setTimeout(async()=>{try{const r=await fetch('https://nominatim.openstreetmap.org/search?q='+encodeURIComponent(val)+'&format=json&limit=6&addressdetails=1&accept-language=it');const j=await r.json();setSugg(Array.isArray(j)?j:[]);}catch(e){setSugg([]);}setSearching(false);},380);};
+  const addrParts=a=>a?{street:a.road||a.pedestrian||'',streetNumber:a.house_number||'',city:a.city||a.town||a.village||a.municipality||''}:null;
+  const pickSugg=(s)=>{up('address',(s.display_name||'').split(',').slice(0,3).join(', '));up('addrParts',addrParts(s.address));up('lat',+(+s.lat).toFixed(4));up('lon',+(+s.lon).toFixed(4));setSugg([]);};
   const upZone=(i,k,v)=>up('zones',f.zones.map((z,j)=>j===i?{...z,[k]:v}:z));
   const addZone=()=>{const L=['A','B','C','D'];up('zones',[...f.zones,{id:L[f.zones.length]||'X',name:'Zona '+(L[f.zones.length]||'X'),area:'',exposure:'sun'}]);};
   const N=OBN_STEPS.length;
   const totalArea=f.zones.reduce((s,z)=>s+(parseFloat((z.area||'').toString().replace(',','.'))||0),0);
-  const geo=()=>{if(!navigator.geolocation)return;navigator.geolocation.getCurrentPosition(async p=>{const la=+p.coords.latitude.toFixed(4),lo=+p.coords.longitude.toFixed(4);up('lat',la);up('lon',lo);try{const r=await fetch('https://nominatim.openstreetmap.org/reverse?lat='+la+'&lon='+lo+'&format=json&accept-language=it');const j=await r.json();if(j&&j.display_name)up('address',(j.display_name||'').split(',').slice(0,3).join(', '));}catch(e){}},()=>{},{timeout:8000});};
+  const geo=()=>{if(!navigator.geolocation)return;navigator.geolocation.getCurrentPosition(async p=>{const la=+p.coords.latitude.toFixed(4),lo=+p.coords.longitude.toFixed(4);up('lat',la);up('lon',lo);try{const r=await fetch('https://nominatim.openstreetmap.org/reverse?lat='+la+'&lon='+lo+'&format=json&accept-language=it');const j=await r.json();if(j&&j.display_name){up('address',(j.display_name||'').split(',').slice(0,3).join(', '));up('addrParts',addrParts(j.address));}}catch(e){}},()=>{},{timeout:8000});};
   const canNext=()=>{
     if(step===1)return f.gardenName.trim()&&(parseFloat(f.totalArea)||0)>0;
     if(step===2)return f.lat!=null&&f.lon!=null&&f.privacy;
@@ -8215,7 +8241,7 @@ function OnboardingNew({onComplete}){
   const back=()=>setStep(s=>Math.max(0,s-1));
   const finish=async(skip)=>{if(!canNext()){setErr(true);return;}
     const zones=f.zones.map(z=>({...z,area:parseFloat((z.area||'').toString().replace(',','.'))||0}));
-    const profile={gardenName:f.gardenName.trim()||'Il mio prato',city:f.address.trim(),lat:f.lat,lon:f.lon,
+    const profile={gardenName:f.gardenName.trim()||'Il mio prato',...(f.addrParts&&f.addrParts.city?f.addrParts:{city:f.address.trim()}),lat:f.lat,lon:f.lon,
       grassMixture:f.grassMixture,gddBase:f.grassMixture==='custom'?f.customGdd:(f.grassMixture==='macroterme'?10:5),
       exposure:zones[0]&&zones[0].exposure,zones,totalArea:Math.round(totalArea),audienceLevel:f.audience,
       soilType:f.soilType,maintenanceLevel:f.maintenance,lastIrrigation:f.lastIrrigation,lang:f.lang,hasIrrigation:f.irrigation==='auto',irrigationType:f.irrigation==='auto'?irrType:null,flowRateLpm:f.irrigation==='auto'?(parseFloat((flowRate||'').toString().replace(',','.'))||null):null,irrigationSetup:{hasIrrigation:f.irrigation==='auto',irrigationType:f.irrigation==='auto'?irrType:null,flowRateLpm:f.irrigation==='auto'?(parseFloat((flowRate||'').toString().replace(',','.'))||null):null}};
