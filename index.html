@@ -1562,7 +1562,8 @@ const Home=_ic('M4 10.5 12 3.5l8 7','M6 9.8V20h12V9.8','M10 20v-5.5h4V20');
 /* Proxy AI del backend; le credenziali del fornitore restano sul server. */
 /* Verso l'AI parte solo il COMUNE: mai via/civico (l'indirizzo e' una stringa libera dell'utente) ne' le coordinate. */
 /* Voto salute solo se viene davvero dalle foto (analisi zona o diagnosi integrata): i 60/70 dei piani di ripiego erano inventati (feedback Elia 12/2026). */
-function lawnlyHealthScore(d){if(!d||!d.analisi||typeof d.analisi.salute_score!=='number')return null;const real=(d.zoneScores&&Object.keys(d.zoneScores).length)||(d.integratedDiagnosis&&typeof d.integratedDiagnosis.salute_score==='number');return real?Math.round(d.analisi.salute_score):null;}
+function lawnlyZoneScore(zid){const l=(S.get('dss_zone_photos',{})||{})[zid]||[];const p=l.filter(x=>typeof x?.aiAnalysis?.score==='number').sort((a,b)=>String(b.dt||'').localeCompare(String(a.dt||'')))[0];return p?Math.round(p.aiAnalysis.score):null;}
+function lawnlyHealthScore(d){const zs=Object.keys(S.get('dss_zone_photos',{})||{}).map(lawnlyZoneScore).filter(v=>v!=null);if(zs.length)return Math.round(zs.reduce((a,b)=>a+b,0)/zs.length);if(!d||!d.analisi||typeof d.analisi.salute_score!=='number')return null;const real=(d.zoneScores&&Object.keys(d.zoneScores).length)||(d.integratedDiagnosis&&typeof d.integratedDiagnosis.salute_score==='number');return real?Math.round(d.analisi.salute_score):null;}
 function lawnlyAiPlace(p){const raw=String((p&&(p.city||p.location))||'');const seg=raw.split(',').map(x=>x.trim()).filter(x=>x&&!/\d/.test(x)&&!/^(via|viale|v\.le|piazza|p\.za|corso|c\.so|strada|vicolo|largo|localit)/i.test(x));return seg.length?seg[0]:'?';}
 const AI_PROXY_URL = (window.LAWNLY_API_BASE||'')+'/api/ai';  // Vercel Function -> Anthropic (Haiku) + wx-proxy
 
@@ -2028,7 +2029,7 @@ async function addZonePhotos(added){
 }
 function useZonePhotoRefresh(){
   const [,refresh]=useState(0);
-  useEffect(()=>{const h=()=>refresh(n=>n+1);window.addEventListener('lawnly:photo-loaded',h);return()=>window.removeEventListener('lawnly:photo-loaded',h);},[]);
+  useEffect(()=>{const h=()=>refresh(n=>n+1);window.addEventListener('lawnly:photo-loaded',h);window.addEventListener('lawnly:photos',h);return()=>{window.removeEventListener('lawnly:photo-loaded',h);window.removeEventListener('lawnly:photos',h);};},[]);
 }
 function ZonePhotoImg({photo,...props}){
   useZonePhotoRefresh();
@@ -6395,6 +6396,14 @@ function Prato({prof,wx}){
   const zones=(prof&&prof.zones&&prof.zones.length)?prof.zones:[{id:'A',name:'Zona A',exposure:'',area:0}];
   const [selSoil,setSelSoil]=useState(zones[0]?.id||'A');
   const [sheetZone,setSheetZone]=useState(null);
+  const [anBusy,setAnBusy]=useState(false);
+  const daAnalizzare=(zid)=>((S.get('dss_zone_photos',{})||{})[zid]||[]).filter(p=>p&&(p.b64||p.remoteId)&&typeof p.aiAnalysis?.score!=='number').length;
+  const analizzaZona=async(zid)=>{
+    setAnBusy(true);
+    try{await enrichOnboardingPhotosWithAI({zoneId:zid});}finally{setAnBusy(false);}
+    if(daAnalizzare(zid)&&lawnlyZoneScore(zid)==null)showGlobalToast('Analisi non riuscita, riprova tra poco','error',6000);
+    try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
+  };
   const ringRef=useRef(null);
   useEffect(()=>{const el=ringRef.current;if(!el)return;const v=(overall==null)?0:overall/100;el.style.strokeDashoffset=213;requestAnimationFrame(()=>{requestAnimationFrame(()=>{el.style.strokeDashoffset=213*(1-v);});});},[overall]);
 
@@ -6435,7 +6444,7 @@ function Prato({prof,wx}){
     </div>
     <div class="pv-bar"><i style=${'width:'+(overall||0)+'%'}></i></div>
     <div style="margin-top:14px;">
-      ${zones.map(z=>html`<div class="zrow" key=${z.id} onClick=${()=>setSheetZone(z)}><span class="zdot">${pin}</span><span class="zname"><b>${z.name||('Zona '+z.id)}</b><span>${zsub(z)}</span></span><span class=${'zscore '+scoreCls(overall)}>${overall==null?'—':overall}</span><span class="zrow-chev">${chev}</span></div>`)}
+      ${zones.map(z=>html`<div class="zrow" key=${z.id} onClick=${()=>setSheetZone(z)}><span class="zdot">${pin}</span><span class="zname"><b>${z.name||('Zona '+z.id)}</b><span>${zsub(z)}</span></span>${(()=>{const zs=lawnlyZoneScore(z.id);return html`<span class=${'zscore '+scoreCls(zs)}>${zs==null?'—':zs}</span>`;})()}<span class="zrow-chev">${chev}</span></div>`)}
     </div></div>
 
     <div class="card fade"><div class="c-eye"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v6l-5 9a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3l-5-9V3"/><path d="M8 3h8"/></svg> Analisi suolo</div>
@@ -6465,7 +6474,8 @@ function Prato({prof,wx}){
       <div class="sheet on"><div class="sh-handle"></div><div class="sh-head"><div class="sh-title">${sheetZone.name||('Zona '+sheetZone.id)}</div><div class="sh-x" onClick=${()=>setSheetZone(null)}>${closeX}</div></div>
         <div class="sh-body">
           <div class="zp-desc"><b>${zsub(sheetZone)}.</b> ${soilStateText(latest(sheetZone.id))}</div>
-          ${(()=>{const ph=zonePhotos[sheetZone.id]||[];if(!ph.length)return html`<div class="zp-empty">📷 Carica la prima immagine di questa zona per ricevere il voto AI e seguirne l'evoluzione.</div>`;return html`<div class="zp-grid">${ph.slice(0,6).map((p,i)=>{const u=_photoSrc(p);const dt=p.date||p.dt,sc=p.score,de=p.caption||p.note;return html`<div class="zp" key=${i} style=${'background-image:url('+u+')'}>${(dt||sc!=null||de)?html`<div class="zp-ov"><div class="zp-top"><span class="zp-dt">${dt?(''+dt).slice(0,10):''}</span>${sc!=null?html`<span class="zp-sc">${sc}</span>`:''}</div>${de?html`<div class="zp-de">${de}</div>`:''}</div>`:''}</div>`;})}</div>`;})()}
+          ${(()=>{const ph=zonePhotos[sheetZone.id]||[];if(!ph.length)return html`<div class="zp-empty">📷 Carica la prima immagine di questa zona per ricevere il voto AI e seguirne l'evoluzione.</div>`;return html`<div class="zp-grid">${ph.slice(0,6).map((p,i)=>{const u=_photoSrc(p);const dt=p.date||p.dt,sc=p.score??p.aiAnalysis?.score,de=p.caption||p.note;return html`<div class="zp" key=${i} style=${'background-image:url('+u+')'}>${(dt||sc!=null||de)?html`<div class="zp-ov"><div class="zp-top"><span class="zp-dt">${dt?(''+dt).slice(0,10):''}</span>${sc!=null?html`<span class="zp-sc">${sc}</span>`:''}</div>${de?html`<div class="zp-de">${de}</div>`:''}</div>`:''}</div>`;})}</div>`;})()}
+          ${(()=>{const n=daAnalizzare(sheetZone.id);return n?html`<button class="sh-save" style="margin-top:12px" disabled=${anBusy} onClick=${()=>analizzaZona(sheetZone.id)}>${anBusy?'Analisi in corso…':'Analizza '+(n===1?'la foto':n+' foto')+' con l\u2019AI'}</button>`:'';})()}
         </div>
       </div>
     </div></${ModalPortal}>`:''}
@@ -7827,7 +7837,7 @@ function FotoZonaSheet({prof,onClose,setPg}){
         <div class="field"><label class="flab">Immagine</label>
           <label class="drop" style=${preview?'background-image:url('+preview+');background-size:cover;background-position:center;min-height:160px;color:#fff;':''}>
             ${preview?'':html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3"/></svg><b>Scatta o carica una foto</b><span>JPG o PNG · una per volta</span>`}
-            <input type="file" accept="image/*" capture="environment" style="display:none" onChange=${onPick}/>
+            <input type="file" accept="image/*" style="display:none" onChange=${onPick}/>
           </label></div>
         <div class="field"><div class=${'fswitch'+(ai?' on':'')} onClick=${()=>setAi(!ai)}><span class="fswitch-t">Analizza con l'AI</span><span class="sw"><i></i></span></div></div>
         <button class="sh-save" onClick=${save} disabled=${!file||busy}>${busy?'Carico…':(ai?'Carica e analizza':'Carica foto')}</button>
@@ -9818,18 +9828,19 @@ Score: 85-100=ottimo, 70-84=buono con piccole migliorie, 50-69=problemi reali pr
    Scansiona dss_zone_photos, identifica foto con source='onboarding-step7' senza aiAnalysis,
    le analizza con runLawnZonePhotoAI e salva. Ritorna mappa {zoneId: [analyses]} per uso
    downstream (generateIntegratedDiagnosis). */
-async function enrichOnboardingPhotosWithAI(){
+async function enrichOnboardingPhotosWithAI(opts){
   try{
     const all = S.get('dss_zone_photos', {}) || {};
     const analyses = {};
     let touched = false;
     for (const zoneId of Object.keys(all)) {
+      if (opts?.zoneId && zoneId !== opts.zoneId) continue;
       const zList = all[zoneId] || [];
       for (let i = 0; i < zList.length; i++) {
         const p = zList[i];
         if (!p || (!p.b64&&!p.remoteId)) continue;
-        if (p.source !== 'onboarding-step7') continue;
-        if (p.aiAnalysis) {
+        if (!opts?.zoneId && p.source !== 'onboarding-step7') continue;
+        if (p.aiAnalysis && (!opts?.zoneId || typeof p.aiAnalysis.score === 'number')) {
           analyses[zoneId] = [...(analyses[zoneId]||[]), p.aiAnalysis];
           continue;
         }
@@ -9986,7 +9997,7 @@ async function appendZonePhotoFile(zoneId,file,opts){
     } catch(e) { console.warn('[Lawnly v8.0] regen on upload failed:', e.message); }
   })();
   try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch{}
-  return nextPhotos;
+  return entry;
 }
 
 
