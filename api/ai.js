@@ -17,9 +17,17 @@ import { KNOWLEDGE } from './_knowledge.js';
 const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';
 const FALLBACK_MODEL = process.env.FALLBACK_MODEL || 'claude-sonnet-5-5'; // riserva + revisore lezioni
 const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT || 40); // per utente, per giorno
-// Tetto per tutta l'app: la registrazione è aperta, quindi il limite per utente da solo non
-// limita la spesa (cento account = cento quote).
-const GLOBAL_DAILY_LIMIT = Number(process.env.AI_GLOBAL_DAILY_LIMIT || 1000);
+// Tetto di spesa per tutta l'app, in euro al giorno (deciso da Lukas 11/12/2026: 3 € per raccogliere i primi
+// dati e poi tararlo). La registrazione è aperta: il limite per utente da solo non limita la spesa.
+const DAILY_BUDGET_EUR = Number(process.env.AI_DAILY_BUDGET_EUR || 3);
+// ponytail: cambio fisso e prudente (1 € = 1,10 $, con il cambio vero il tetto scatta un po' prima); env se serve preciso.
+const USD_PER_EUR = Number(process.env.USD_PER_EUR || 1.10);
+// Prezzi $ per milione di token (platform.claude.com/docs/en/about-claude/pricing, 11/12/2026; Haiku: prompt fino a 100k token,
+// garantito da TEXT_MAX). Ordine: input, scrittura cache 5 min, lettura cache, output (ragionamento compreso).
+const PRICES = {
+  'claude-haiku-5-5': [0.10, 0.125, 0.01, 0.50],
+  'claude-sonnet-5-5': [2, 2.50, 0.10, 10],
+};
 // Una singola chiamata non può diventare arbitrariamente cara: testo (system + messaggi) e immagini.
 const TEXT_MAX = 100000; // caratteri, ~25k token
 const IMAGES_MAX = 4;
@@ -46,10 +54,31 @@ async function overQuota(uid) {
   const rows = await sql`insert into lawnly_ai_usage (user_id, day, n) values (${uid}, ${day}, 1)
     on conflict (user_id, day) do update set n = lawnly_ai_usage.n + 1 returning n`;
   if ((rows[0]?.n || 0) > DAILY_LIMIT) return 'user';
-  // Ogni utente pesa al massimo DAILY_LIMIT: le richieste già respinte non devono consumare il tetto
-  // di tutti (altrimenti un solo account che insiste blocca il Dottor Verde per l'intera app).
-  const [all] = await sql`select coalesce(sum(least(n, ${DAILY_LIMIT})), 0)::int as n from lawnly_ai_usage where day = ${day}`;
-  return all.n > GLOBAL_DAILY_LIMIT ? 'global' : null;
+  // Solo le chiamate davvero fatte costano: le richieste respinte non consumano il tetto di tutti.
+  await costTable();
+  const [all] = await sql`select coalesce(sum(usd), 0)::float as usd from lawnly_ai_cost where at >= date_trunc('day', now() at time zone 'Europe/Rome') at time zone 'Europe/Rome'`;
+  return all.usd >= DAILY_BUDGET_EUR * USD_PER_EUR ? 'global' : null;
+}
+// Registro dei costi: solo lato server, nessuna API lo restituisce all'utente. Una riga per chiamata al modello
+// (anche riserva Sonnet e revisore), per tarare il tetto sui dati veri.
+let _costReady = false;
+async function costTable() {
+  if (_costReady) return;
+  await sql`create table if not exists lawnly_ai_cost (
+    id bigserial primary key, at timestamptz not null default now(), user_id text not null, kind text not null,
+    model text not null, input int not null, cache_write int not null, cache_read int not null, output int not null, usd numeric(10,6) not null
+  )`;
+  _costReady = true;
+}
+async function logCost(uid, kind, model, u) {
+  const p = PRICES[model] || PRICES['claude-sonnet-5-5']; // modello sconosciuto: conta al prezzo più alto
+  const t = [u?.input_tokens || 0, u?.cache_creation_input_tokens || 0, u?.cache_read_input_tokens || 0, u?.output_tokens || 0];
+  const usd = t.reduce((sum, n, i) => sum + n * p[i], 0) / 1e6;
+  try {
+    await costTable();
+    await sql`insert into lawnly_ai_cost (user_id, kind, model, input, cache_write, cache_read, output, usd)
+      values (${uid || '?'}, ${kind || 'altro'}, ${model}, ${t[0]}, ${t[1]}, ${t[2]}, ${t[3]}, ${usd})`;
+  } catch (e) { console.error('[ai] costo non registrato:', e.message); } // la risposta all'utente non si blocca per il registro
 }
 
 // Dimensione della richiesta: testo totale e numero di immagini.
@@ -184,7 +213,7 @@ export default async function handler(req, res) {
         { type: 'text', text: '<oggi>' + today + '</oggi>\n<utente>\n' + who + '\nCosa ricordi di questo utente dalle conversazioni passate:\n' +
           (facts.map((f) => '- ' + f).join('\n') || '(nessuna conversazione precedente)') + '\n</utente>\n' + String(body.context || '').slice(0, 8000) },
       ];
-      const text = await callClaude({ system, messages, maxTokens: 3000, effort: 'medium' });
+      const text = await callClaude({ system, messages, maxTokens: 3000, effort: 'medium', uid, kind: 'chat' });
       res.status(200).json({ content: [{ text }] });
       return;
     }
@@ -192,6 +221,7 @@ export default async function handler(req, res) {
     const text = await callClaude({
       system: body.system ? String(body.system) : '', messages,
       maxTokens: Math.min((Number(body.max_tokens) || 1500) + 1000, MAX_TOKENS), effort: 'low',
+      uid, kind: requestSize('', messages).images ? 'foto' : 'app',
     });
     res.status(200).json({ content: [{ text }] });
   } catch (e) {
@@ -208,7 +238,7 @@ export default async function handler(req, res) {
 //   ma un errore lì arriva a tutti gli utenti).
 // Haiku 5.5 ragiona prima di rispondere (thinking adattivo): i token di ragionamento stanno dentro
 // max_tokens, quindi i tetti sono più alti di prima e l'effort li tiene bassi dove basta.
-async function askModel(model, { system, messages, maxTokens, effort }) {
+async function askModel(model, { system, messages, maxTokens, effort, uid, kind }) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) { const e = new Error('ANTHROPIC_API_KEY mancante'); e.userMessage = 'Servizio momentaneamente non disponibile.'; throw e; }
   const payload = { model, max_tokens: maxTokens, messages, output_config: { effort } };
@@ -221,6 +251,7 @@ async function askModel(model, { system, messages, maxTokens, effort }) {
     body: JSON.stringify(payload),
   });
   const d = await r.json();
+  if (d?.usage) await logCost(uid, kind, model, d.usage); // si paga anche una risposta poi scartata
   if (!r.ok) return { fail: 'http ' + r.status + ' ' + (d?.error?.message || '') };
   if (d.stop_reason === 'refusal') return { fail: 'refusal', refusal: true };
   const text = (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
@@ -240,8 +271,8 @@ async function callClaude(opts, model = AI_MODEL) {
   if (first.refusal) return 'Su questa domanda non posso aiutarti. Prova a riformularla parlando del tuo prato.';
   throw new Error(model + ' ' + first.fail);
 }
-async function claudeJSON(system, text, model = AI_MODEL) {
-  const raw = await callClaude({ system, messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low' }, model);
+async function claudeJSON(system, text, model = AI_MODEL, uid, kind) {
+  const raw = await callClaude({ system, messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low', uid, kind }, model);
   const m = raw.match(/\{[\s\S]*\}/);
   return m ? JSON.parse(m[0]) : {};
 }
@@ -278,7 +309,7 @@ async function learn(uid, messages) {
     return (m?.role === 'user' ? 'UTENTE: ' : 'DOTTOR VERDE: ') + String(t).slice(0, 2500);
   }).join('\n');
   const facts = await userFacts(uid);
-  const out = await claudeJSON(LEARN_SYS, '<memoria_attuale>\n' + JSON.stringify(facts) + '\n</memoria_attuale>\n<conversazione>\n' + convo + '\n</conversazione>');
+  const out = await claudeJSON(LEARN_SYS, '<memoria_attuale>\n' + JSON.stringify(facts) + '\n</memoria_attuale>\n<conversazione>\n' + convo + '\n</conversazione>', AI_MODEL, uid, 'memoria');
   if (Array.isArray(out.memoria)) {
     const next = out.memoria.map((f) => String(f).trim().slice(0, 240)).filter(Boolean).slice(0, 25);
     await sql`insert into lawnly_ai_memory (user_id, facts, updated_at) values (${uid}, ${JSON.stringify(next)}::jsonb, now())
@@ -290,7 +321,7 @@ async function learn(uid, messages) {
     const active = (await activeLessons()).map((l) => '- ' + l.text).join('\n') || '(nessuna)';
     for (const proposal of lessons) {
       // Secondo agente: decide da solo, con il sapere base e le lezioni già attive davanti.
-      const v = await claudeJSON(VERIFY_SYS, '<sapere_base>' + KNOWLEDGE + '</sapere_base>\n<lezioni_attive>\n' + active + '\n</lezioni_attive>\n<proposta>' + proposal + '</proposta>', FALLBACK_MODEL);
+      const v = await claudeJSON(VERIFY_SYS, '<sapere_base>' + KNOWLEDGE + '</sapere_base>\n<lezioni_attive>\n' + active + '\n</lezioni_attive>\n<proposta>' + proposal + '</proposta>', FALLBACK_MODEL, uid, 'revisore');
       if (v.decisione !== 'accetta' || !v.testo) continue;
       const testo = String(v.testo).slice(0, 500), motivo = String(v.motivo || '').slice(0, 500);
       const [l] = await sql`insert into lawnly_ai_lessons (text, note) values (${testo}, ${motivo}) returning id`;
