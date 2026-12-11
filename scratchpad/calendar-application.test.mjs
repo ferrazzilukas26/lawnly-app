@@ -38,7 +38,11 @@ for(const apply of [ctx.applyCalendarOperation,ctx.applyChatCalendarOperation]){
  reset([mechanical]);const before=plain([...data]);const result=apply(blocked);
  assert.equal(result.ok,false);assert.match(result.reason,/21 giorni/);assert.deepEqual(plain([...data]),before,'rifiuto senza scritture o scarico');
  reset([]);window.__LAWNLY_WX__={todayData:{tmin:0,tmax:2}};
- assert.match(apply({...seed,status:'completato'}).reason,/GP:/,'stesso blocco stagionale anche per completamento chat');
+ assert.match(apply({...seed,date:'2026-09-13',status:'programmato'}).reason,/GP:/,'GP blocca un intervento di oggi ancora da fare');
+ reset([]);window.__LAWNLY_WX__={todayData:{tmin:0,tmax:2}};
+ assert.equal(apply({...seed,date:'2026-09-13',status:'completato'}).ok,true,'già fatto: il meteo avvisa ma non rifiuta');
+ reset([]);window.__LAWNLY_WX__={todayData:{tmin:0,tmax:2}};
+ assert.equal(apply({...seed,date:'2027-04-12',week:15,year:2027,status:'programmato'}).ok,true,'il freddo di oggi non blocca la primavera');
  reset([{...seed,id:'nearby',week:36}]);allowWarnings=false;
  assert.match(apply({...seed,id:'another',name:'Altra concimazione',status:'programmato'}).reason,/non confermata/);
  reset([]);const bad=apply({...seed,status:'completato',doses:[{amount:1,unit:'kg'},{amount:1,unit:'L'}]});

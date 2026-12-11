@@ -4863,8 +4863,10 @@ function validateOperation(newEv,allEvs,catalog,wx,grassType){
   // B.4 — Trigger stagionali (richiede wx + grassType). Il meteo di OGGI vale solo per interventi di questi giorni
   // e ancora da fare: prima bloccava un concime di primavera programmato in inverno, o uno già fatto.
   const _t=Date.parse(newEv.date||newEv.dt||'');
-  const _soonOpen=Number.isFinite(_t)&&Math.abs(_t-Date.now())<=3*864e5&&!/^(completato|done|eseguit)/i.test(String(newEv.status||''))&&!newEv.done&&!newEv.completed;
-  if(wx&&_soonOpen){
+  const _near=Number.isFinite(_t)&&Math.abs(_t-Date.now())<=3*864e5;
+  const _open=!/^(completato|done|eseguit)/i.test(String(newEv.status||''))&&!newEv.done&&!newEv.completed;
+  const _errsBeforeWx=errors.length;
+  if(wx&&_near){
     const _gp=computeGrowthPotential(wx.tmax,wx.tmin,grassType||'microterme');
     // B.4a — GP-N switch: blocca azoto se prato non cresce
     if(newEv.category==='concimazione'&&newEv.finalProductId){
@@ -4885,11 +4887,14 @@ function validateOperation(newEv,allEvs,catalog,wx,grassType){
       const _npk4c=getNpk(newEv.finalProductId);
       if(isHighN(_npk4c))warnings.push('Rischio Microdochium: T '+wx.tmin+'–'+wx.tmax+'°C + umidità '+Math.round(wx.humidity)+'%. Evita l\'azoto in queste condizioni — valuta prima un trattamento fungicida preventivo.');
     }
-    // B.4d — Pre-inverno: no N pesante in ott-nov
-    if(newEv.category==='concimazione'&&newEv.month>=10&&newEv.month<=11){
-      const _npk4d=getNpk(newEv.finalProductId);
-      if(isHighN(_npk4d))warnings.push('Concimazione azotata in '+(['Ottobre','Novembre'][newEv.month-10])+': il prato rallenta la crescita. Preferisci un fertilizzante equilibrato o a prevalenza K per prepararlo all\'inverno.');
-    }
+
+  }
+  // Già fatto: il meteo di oggi informa, non blocca (registrare la realtà non va mai rifiutato).
+  if(!_open&&errors.length>_errsBeforeWx)warnings.push(...errors.splice(_errsBeforeWx));
+  // B.4d — Pre-inverno: no N pesante in ott-nov
+  if(newEv.category==='concimazione'&&newEv.month>=10&&newEv.month<=11){
+    const _npk4d=getNpk(newEv.finalProductId);
+    if(isHighN(_npk4d))warnings.push('Concimazione azotata in '+(['Ottobre','Novembre'][newEv.month-10])+': il prato rallenta la crescita. Preferisci un fertilizzante equilibrato o a prevalenza K per prepararlo all\'inverno.');
   }
   return{errors,warnings,valid:errors.length===0};
 }
