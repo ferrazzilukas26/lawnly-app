@@ -10218,7 +10218,7 @@ function Tour({steps,setPg,onEnd}){
     const find=()=>{
       if(!alive)return;
       el=[...document.querySelectorAll(st.sel)].find(e=>e.getClientRects().length);
-      if(!el){if(++tries<25)return setTimeout(find,100);
+      if(!el){if(++tries<15)return setTimeout(find,100);
         const n=i+dir;return (n>=0&&n<steps.length)?setI(n):onEnd();} // elemento assente: passo saltato
       el.scrollIntoView({block:'center',behavior:'smooth'});
       setTimeout(measure,380);
@@ -10232,17 +10232,17 @@ function Tour({steps,setPg,onEnd}){
   const go=d=>{const n=i+d;setDir(d);if(n>=steps.length)return onEnd();if(n>=0)setI(n);};
   const vh=window.innerHeight,pad=6;
   const below=rect&&(rect.y+rect.h/2)<vh/2;
-  const pos=!rect?{top:'50%',transform:'translate(-50%,-50%)'}:below?{top:Math.min(rect.y+rect.h+pad+14,vh-200)+'px'}:{bottom:Math.min(vh-rect.y+pad+14,vh-200)+'px'};
+  const pos=!rect?{}:below?{top:Math.min(rect.y+rect.h+pad+14,vh-200)+'px'}:{bottom:Math.min(vh-rect.y+pad+14,vh-200)+'px'};
   return html`<div class="lw-tour" role="dialog" aria-modal="true" aria-label="Guida dell'app">
     <div class="modal-backdrop" style="position:fixed;inset:0;" onClick=${e=>{if(!e.isTrusted)onEnd();}}></div>
     ${rect?html`<div class="lw-tour-spot" style=${{left:(rect.x-pad)+'px',top:(rect.y-pad)+'px',width:(rect.w+pad*2)+'px',height:(rect.h+pad*2)+'px'}}></div>`:html`<div class="lw-tour-spot" style="left:50%;top:50%;width:0;height:0;outline:none"></div>`}
-    <div class="lw-tour-card" style=${pos} aria-live="polite">
+    ${rect?html`<div class="lw-tour-card" style=${pos} aria-live="polite">
       <button class="lw-tour-skip" onClick=${onEnd}>Salta</button>
       <h4>${st.t}</h4><p>${st.b}</p>
       <div class="lw-tour-foot"><span class="lw-tour-n">${i+1} di ${steps.length}</span>
         ${i>0?html`<button class="lw-tour-b" onClick=${()=>go(-1)}>Indietro</button>`:''}
         <button class="lw-tour-b go" onClick=${()=>go(1)}>${i===steps.length-1?'Fine':'Avanti'}</button></div>
-    </div>
+    </div>`:''}
   </div>`;
 }
 /* ===== fine Tour guidato ===== */
