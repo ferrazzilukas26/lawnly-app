@@ -439,6 +439,7 @@ input[type=range]{width:100%;accent-color:var(--green);cursor:pointer;margin:6px
 .rdz .zscore{font-size:17px;font-weight:800;padding:4px 12px;border-radius:var(--r-pill);}
 .rdz .zscore.g{background:var(--green-soft);color:var(--green-deep);}
 .rdz .zscore.a{background:var(--amber-soft);color:var(--amber-deep);}
+.rdz .zscore.r{background:var(--red-soft,rgba(209,123,107,.14));color:var(--red,#D17B6B);}
 .rdz .mrow{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line2);}
 .rdz .mrow:last-child{border-bottom:none;padding-bottom:0;}
 .rdz .mlab{font-size:12.5px;font-weight:700;color:var(--t2);width:78px;flex-shrink:0;}
@@ -624,7 +625,7 @@ html[data-theme="dark"] .rdz .pd-logo-padana{filter:brightness(1.3);}
 .rdz .menu-t span{font-size:12px;color:var(--t3);display:block;margin-top:1px;}
 .rdz .menu-arr{color:var(--t4);}
 .rdz .menu-arr svg{width:18px;height:18px;}
-.rdz .aimsg{max-width:86%;padding:13px 15px;border-radius:18px;font-size:13.5px;line-height:1.5;margin-bottom:10px;}
+.rdz .aimsg{max-width:86%;padding:13px 15px;border-radius:18px;font-size:13.5px;line-height:1.5;margin-bottom:10px;overflow-wrap:anywhere;}
 .rdz .aibot{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:6px;}
 .rdz .aiuser{background:var(--green-soft);border:1px solid transparent;border-bottom-right-radius:6px;margin-left:auto;}
 .rdz .aichips{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px;}
@@ -778,6 +779,8 @@ html[data-theme="dark"] .rdz .pd-logo-padana{filter:brightness(1.3);}
 .rdz .dia-month:not(:first-child){margin-top:18px;}
 .rdz .pv-desc{font-size:12.5px;color:var(--t2);line-height:1.45;font-weight:500;}
 .rdz .pv-bar{height:8px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:14px;}
+/* binari delle barre: in chiaro il bianco trasparente spariva */
+html[data-theme="light"] .rdz .pv-bar,html:not([data-theme]) .rdz .pv-bar,html[data-theme="light"] .rdz .vmoist-bar,html:not([data-theme]) .rdz .vmoist-bar{background:rgba(60,80,40,.12);}
 .rdz .pv-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--green),var(--green-deep,#9CCB76));width:0;}
 .rdz .zrow[data-open]{cursor:pointer;}
 .rdz .zrow-chev{color:var(--t4);flex-shrink:0;margin-left:2px;}
@@ -1031,7 +1034,10 @@ html[data-theme="dark"] .rdz .pd-logo-padana{filter:brightness(1.3);}
 .ic-sun *, .rdz .ic-ecg *, .rdz .ic-sprout *, .rdz .ic-spark *{transform-box:fill-box;}
 .rdz .ic-sun .sun-rays{transform-origin:center;animation:sunShine 2.4s ease-in-out infinite;}
 .rdz .ic-sun .sun-core{transform-origin:center;animation:sunCore 2.4s ease-in-out infinite;}
-.rdz .ic-ecg .ecg-line{stroke-dasharray:44;stroke-dashoffset:44;animation:ecgRun 1.8s linear infinite;}
+/* tracciato sempre visibile (prima per metà del ciclo era vuoto): pulsa solo l'intensità */
+.rdz .ic-ecg .ecg-line{animation:ecgPulse 1.8s ease-in-out infinite;}
+@keyframes ecgPulse{0%,100%{opacity:.55;}35%{opacity:1;}}
+@media (prefers-reduced-motion:reduce){.rdz .ic-ecg .ecg-line,.rdz .ic-sprout *{animation:none !important;}}
 .rdz .ic-sprout .sp-stem{transform-origin:bottom;animation:spStem 3.6s ease-in-out infinite;}
 .rdz .ic-sprout .sp-leafL{transform-origin:bottom right;animation:spLeaf 3.6s ease-in-out infinite;}
 .rdz .ic-sprout .sp-leafR{transform-origin:bottom left;animation:spLeaf 3.6s ease-in-out infinite .18s;}
@@ -6475,7 +6481,8 @@ function Prato({prof,wx}){
   const areaLab=(z)=>{const a=z.area||z.m2||0;return a?(a+' m²'):'';};
   const phaseLab=(z)=>{const q=(z.phase||z.fase||'').toString().toLowerCase();if(q.includes('semin'))return'semina';if(q.includes('pos'))return'posa';if(q.includes('matur'))return'maturo';return'';};
   const zsub=(z)=>[areaLab(z),_expoLabP(z.exposure),phaseLab(z)].filter(Boolean).join(' · ');
-  const scoreCls=(s)=>(s==null)?'':(s>=80?'g':'a');
+  // stessa scala della Home e dell'analisi AI: ≥70 buono, 50-69 da curare, <50 grave
+  const scoreCls=(s)=>(s==null)?'':(s>=70?'g':s>=50?'a':'r');
 
   const phM=(v)=>v==null?null:{val:(+v).toFixed(1),w:Math.max(4,Math.min(100,((v-4)/5)*100)),c:(v>=6&&v<=7)?'var(--green)':((v>=5.5&&v<=7.6)?'var(--amber)':'var(--red)')};
   const umM=(v)=>v==null?null:{val:Math.round(v)+'%',w:Math.max(4,Math.min(100,v)),c:(v<25)?'var(--amber)':((v<=65)?'var(--green)':'var(--amber)')};
@@ -7156,11 +7163,14 @@ const _ICO={
   taglio:_svg(html`<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20"/>`),
   misura:_svg(html`<path d="M9 3v6l-5 9a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3l-5-9V3"/><path d="M8 3h8"/>`),
   fungo:_svg(html`<path d="M12 2 4 5v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V5l-8-3Z"/>`),
-  tine:_svg(html`<path d="M4 4v16M9 4v16M14 4v16M19 4v16"/>`),
+  tine:_svg(html`<path d="M12 3v13M4 16h16M4 16v5M8 16v5M12 16v5M16 16v5M20 16v5"/>`), // rastrello, come in Home
   sand:_svg(html`<path d="M3 8l9-4 9 4-9 4-9-4Z"/><path d="m3 14 9 4 9-4"/>`)
 };
 function _opCat(c){c=(c||'').toLowerCase();
   if(/semin|trasem|risem|overseed/.test(c))return{cls:'ic-a',i:_ICO.semina};
+  // stessa icona della Home: lavorazioni del suolo = rebbi, sabbia = strati, solo il taglio = forbici
+  if(/sabbi|top.?dress/.test(c))return{cls:'ic-g',i:_ICO.sand};
+  if(/arieg|scarif|verticut|carot|foratur/.test(c))return{cls:'ic-g',i:_ICO.tine};
   if(/taglio|mecc|sfalc/.test(c))return{cls:'ic-g',i:_ICO.taglio};
   if(/misur/.test(c))return{cls:'ic-b',i:_ICO.misura};
   if(/fung|diserb|patolog/.test(c))return{cls:'ic-a',i:_ICO.fungo};
@@ -7308,7 +7318,7 @@ function Piano({prof,wx,setPg}){
   const diaByMonth=[];const dseen={};
   diario.forEach(e=>{const k=e.d.getFullYear()+'-'+e.d.getMonth();if(!dseen[k]){dseen[k]={y:e.d.getFullYear(),m:e.d.getMonth(),ops:[]};diaByMonth.push(dseen[k]);}dseen[k].ops.push(e);});
 
-  const opRow=(e,isCur,withBadge)=>{const ic=_opCat(e.cat);
+  const opRow=(e,isCur,withBadge)=>{const ic=_opCat(e.cat+' '+(e.title||''));
     const _st=e._raw?opStatus(e._raw):null;
     const _showSt=_st&&!e.done&&_st!==OP_STATUS.IN_ATTESA;
     const _sc=_showSt?OP_STATUS_COLOR[_st]:null;
@@ -7341,7 +7351,7 @@ function Piano({prof,wx,setPg}){
 
     ${(view==='prog'&&raw.length>0)?html`<div>
       ${regenUnlocked?html`<div class="card fade plan-update" style="display:flex;align-items:center;gap:12px;">
-        <div style="font-size:22px;line-height:1;">🔄</div>
+        <div style="width:22px;height:22px;color:var(--green-deep,var(--green));flex-shrink:0;"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></svg></div>
         <div style="flex:1;min-width:0;"><div style="font-size:13.5px;font-weight:800;color:var(--ink);">Piano aggiornabile</div><div class="dt-note" style="margin:2px 0 0;">Sono passate 2 settimane: ricalibra in base a GDD e meteo, o fatti consigliare dal Dottor Verde.</div></div>
         <button class="dt-goto dt-ghost" style="flex-shrink:0;width:auto;padding:8px 12px;" onClick=${()=>setChat(true)}>Dottor Verde ${chev}</button>
       </div>`:''}
@@ -7869,8 +7879,9 @@ function MisuraSuoloSheet({prof,onClose,setPg}){
   const zones=(prof&&prof.zones&&prof.zones.length)?prof.zones:[{id:'A',name:'Zona A'}];
   const [zona,setZona]=useState(zones[0].id||'A');
   const [ph,setPh]=useState('');const [um,setUm]=useState('');const [ts,setTs]=useState('');
-  const [fert,setFert]=useState('Buona');const [ec,setEc]=useState('');
-  const [dt,setDt]=useState(new Date().toISOString().slice(0,16));
+  const [fert,setFert]=useState('');const [ec,setEc]=useState('');const [err,setErr]=useState('');
+  // ora locale (toISOString dava l'ora UTC: in Italia la misura risultava un'ora prima)
+  const [dt,setDt]=useState(new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16));
   const [saved,setSaved]=useState(false);
   const soilData=S.get('dss_soil_data',[])||[];
   const zMeas=soilData.filter(d=>d.zona===zona);
@@ -7878,7 +7889,13 @@ function MisuraSuoloSheet({prof,onClose,setPg}){
   const aPh=avg('ph'),aUm=avg('um'),aTs=avg('ts');
   const zName=(zid)=>{const z=zones.find(x=>x.id===zid);return z?(z.name||('Zona '+z.id)):('Zona '+zid);};
   const save=()=>{
-    const entry={id:Date.now(),dt,zona,ph:ph?parseFloat(ph.replace(',','.')):null,um:um?parseFloat(um.replace(',','.')):null,ts:ts?parseFloat(ts.replace(',','.')):null,ec:ec?parseFloat(ec.replace(',','.')):null,fert,note:''};
+    const num=v=>{if(!String(v).trim())return null;const n=parseFloat(String(v).replace(',','.'));return Number.isFinite(n)?n:NaN;};
+    const entry={id:Date.now(),dt,zona,ph:num(ph),um:num(um),ts:num(ts),ec:num(ec),fert:fert||null,note:''};
+    // valori fuori scala falsano medie, consigli e piano: si fermano qui con un messaggio
+    const bad=[['pH',entry.ph,0,14],['Umidità',entry.um,0,100],['Temperatura',entry.ts,-20,60],['EC',entry.ec,0,20]].find(([,v,a,b])=>v!=null&&!(v>=a&&v<=b));
+    if(bad){setErr(bad[0]+': inserisci un valore tra '+bad[2]+' e '+bad[3]+'.');return;}
+    if(entry.ph==null&&entry.um==null&&entry.ts==null&&entry.ec==null&&!entry.fert){setErr('Inserisci almeno un valore.');return;}
+    setErr('');
     try{if(typeof appendSoilMeasurementEntry==='function')appendSoilMeasurementEntry(entry);else{const d=S.get('dss_soil_data',[])||[];S.set('dss_soil_data',[entry,...d]);}}catch(e){}
     try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
     setSaved(true);setTimeout(()=>onClose&&onClose(),900);
@@ -7893,9 +7910,10 @@ function MisuraSuoloSheet({prof,onClose,setPg}){
         <div class="field"><label class="flab">Zona</label><div class="fchips">${zones.map(z=>html`<span key=${z.id} class=${'fchip'+(zona===z.id?' on':'')} onClick=${()=>setZona(z.id)}>${zName(z.id)}</span>`)}</div></div>
         ${zMeas.length?html`<div class="soil-media"><div class="soil-media-h">Media ${zName(zona)} · ${zMeas.length} misurazion${zMeas.length===1?'e':'i'}</div><div class="soil-media-v">${[aPh!=null&&('pH '+aPh.toFixed(1)),aUm!=null&&('Umidità '+Math.round(aUm)+'%'),aTs!=null&&('Temp '+aTs.toFixed(1)+'°')].filter(Boolean).join(' · ')||'—'}</div></div>`:''}
         <div class="frow"><div class="field"><label class="flab">pH</label><input class="finput" type="text" inputmode="decimal" placeholder="6.8" value=${ph} onInput=${e=>setPh(e.target.value)}/></div><div class="field"><label class="flab">Umidità %</label><input class="finput" type="text" inputmode="decimal" placeholder="28" value=${um} onInput=${e=>setUm(e.target.value)}/></div></div>
-        <div class="frow"><div class="field"><label class="flab">Temperatura °C</label><input class="finput" type="text" inputmode="decimal" placeholder="26.9" value=${ts} onInput=${e=>setTs(e.target.value)}/></div><div class="field"><label class="flab">Fertilità</label><div class="fsel"><select class="fselect" value=${fert} onChange=${e=>setFert(e.target.value)}><option>Buona</option><option>Media</option><option>Scarsa</option></select></div></div></div>
+        <div class="frow"><div class="field"><label class="flab">Temperatura °C</label><input class="finput" type="text" inputmode="decimal" placeholder="26.9" value=${ts} onInput=${e=>setTs(e.target.value)}/></div><div class="field"><label class="flab">Fertilità</label><div class="fsel"><select class="fselect" value=${fert} onChange=${e=>setFert(e.target.value)}><option value="">Non indicata</option><option>Buona</option><option>Media</option><option>Scarsa</option></select></div></div></div>
         <div class="field"><label class="flab">Conducibilità EC (facolt.)</label><input class="finput" type="text" inputmode="decimal" placeholder="mS/cm" value=${ec} onInput=${e=>setEc(e.target.value)}/></div>
         <div class="field"><label class="flab">Data</label><input class="finput" type="datetime-local" value=${dt} onInput=${e=>setDt(e.target.value)}/></div>
+        ${err?html`<div role="alert" style="color:var(--red,#C0503A);font-size:13px;font-weight:600;margin:0 0 10px;">${err}</div>`:''}
         <button class="sh-save" onClick=${save}>Salva misurazione</button>
         ${setPg?html`<button class="dt-goto dt-ghost" style="margin-top:8px" onClick=${()=>{onClose&&onClose();setPg('prato');}}>Apri Il mio prato</button>`:''}
         </div>`}
