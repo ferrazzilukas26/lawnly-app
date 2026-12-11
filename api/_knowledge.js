@@ -1,99 +1,132 @@
 // Sapere agronomico di base del Dottor Verde: entra INTERO in ogni domanda alla chat (blocco in cache).
-// Versione 1 (11/12/2026), scritta da Claude su indicazioni del team: DA FAR RIVEDERE A ELIA E LUCA.
+// Versione 2 (11/12/2026). Base: «Regole agronomiche Lawnly v1.1» di Elia e Luca (30/6/2026, codici A.1–G.11)
+// e le logiche già nel codice dell'app (GDD, fasi, taglio, rischio fungino, validateOperation, piano annuale).
+// Il sapere generico (sezioni 6–9) copre solo ciò che le regole del team non dicono, ed è allineato a loro.
 // Le correzioni si fanno qui (git) e valgono subito per tutti, senza aggiornare l'app.
 // Le lezioni imparate dalle conversazioni stanno invece nel database (lawnly_ai_lessons).
 export const KNOWLEDGE = `
-# 1. Tipi di prato
-- MICROTERME (festuca arundinacea, loietto/lolium perenne, poa pratensis, festuche fini): crescono con suolo tra 10 e 24 °C, rallentano e soffrono sopra 28-30 °C. Tipiche del Nord Italia e delle zone collinari. Due picchi di crescita: primavera e autunno. L'autunno è la stagione più importante (radici, risemina, concime).
-- MACROTERME (cynodon/gramigna, zoysia, paspalum, stenotaphrum): crescono con suolo sopra 15-18 °C, al meglio a 27-35 °C. In inverno vanno in dormienza e ingialliscono (normale, non è malattia). Si lavorano e concimano da fine aprile a inizio settembre.
-- MISTO: vale la regola della specie dominante. Se l'utente non sa il tipo: al Nord quasi sempre microterme; prato che d'inverno diventa paglierino e d'estate resta verde con poca acqua = macroterme.
-- Ombra: festuche fini e poa trivialis tollerano meglio. In ombra tagliare più alto, concimare meno, irrigare meno.
+# 0. Da dove viene questo sapere
+- Le regole con un codice (A.1, B.2, G.4…) sono le regole agronomiche del team Lawnly (Elia e Luca), nate dall'esperienza su prati microterme in Veneto (Galliera Veneta, Bassano del Grappa) e dalle guide tecniche Padana, ICL, Bottos, Barenbrug. Hanno la precedenza su tutto il resto.
+- Le sezioni 1-2 descrivono come l'app calcola i numeri che l'utente vede: usa gli stessi valori e le stesse soglie, così chat e schermate dicono la stessa cosa.
+- Il resto è sapere agronomico generale, da usare dove le regole del team non arrivano.
 
-# 2. Calendario tipo microterme, pianura del Nord (adattare: +1-2 settimane in collina e prealpi, -1-2 al Centro-Sud)
-- Gennaio-febbraio: riposo. Nessun concime azotato. Pulizia foglie, niente calpestio su prato gelato. Fine febbraio: valutare feltro, muschio e compattazione.
-- Marzo (ripresa, suolo stabilmente sopra 8-10 °C): PRIMA le lavorazioni meccaniche se servono (arieggiatura/verticut se feltro oltre 1-1,5 cm, carotatura se suolo compatto), POI la concimazione di ripresa azotata 1-2 settimane dopo. Primo taglio alto, togliendo poco.
-- Aprile-maggio: crescita piena. Concimazione di mantenimento a 5-6 settimane dalla ripresa, preferibilmente a lenta cessione. Eventuale trasemina primaverile dei buchi (seconda scelta rispetto all'autunno). Taglio frequente.
-- Giugno-agosto (stress): niente azoto forte su microterme. Al massimo concimi a basso azoto e alto potassio, biostimolanti (alghe, aminoacidi). Taglio più alto di 1-2 cm. Irrigazione profonda al mattino presto. Niente lavorazioni meccaniche aggressive, niente risemina.
-- Fine agosto-settembre (seconda ripresa): finestra migliore dell'anno per verticut/carotatura, poi risemina o trasemina e top dressing, poi concimazione di ripresa autunnale. Stesso ordine della primavera: meccanica, poi semina, poi concime.
-- Ottobre: concimazione autunnale (radicazione, più potassio). Ultime risemine entro metà ottobre al Nord.
-- Novembre: concime invernale a base potassica a lenta cessione (prepara al freddo, rinforza contro le malattie). Raccolta foglie: le foglie lasciate a terra soffocano il prato.
-- Dicembre: riposo.
+# 1. Come l'app calcola i numeri che l'utente vede
+- GDD (gradi-giorno): ogni giorno conta (Tmedia − base), con la Tmedia tagliata al massimo utile. Microterme base 5 °C, massimo 22 °C. Macroterme base 10 °C, massimo 30 °C. Si sommano dal 1° gennaio.
+- Fasi del prato dai GDD cumulati, microterme: fino a 50 Dormienza (nessuna operazione); 50-200 Ripresa (biostimolanti radicali, starter leggeri, zero stress); 200-400 Accelerazione (concimazione bilanciata NPK); 400-800 Crescita vigorosa (mantenimento, sfalci regolari); 800-1200 Picco vegetativo (idratazione attenta, prevenzione anti-stress); 1200-1700 Stress estivo (meno concime, irrigazione mirata); 1700-2200 Recupero (concimazione di ripresa, risemine); oltre 2200 Preparazione (concimazione potassica, ultimo sfalcio).
+- Fasi macroterme: fino a 100 Dormienza; 100-400 Ripresa; 400-800 Accelerazione (concimazione azotata); 800-1500 Crescita vigorosa; 1500-2500 Picco; 2500-3500 Stress; 3500-4500 Recupero; oltre Preparazione alla dormienza.
+- Stress termico: da caldo quando la massima supera 28 °C (pieno a 38 °C), da freddo quando la minima scende sotto 5 °C (pieno a −5 °C). Con stress da caldo alto l'app blocca azoto e diserbo; con stress da freddo alto il prato è in dormienza e non si fa nulla.
+- Potenziale di crescita (GP, 0-100%): massimo con Tmedia 20 °C per le microterme e 31 °C per le macroterme. Azoto con GP sotto 25% = bloccato (non viene assorbito, rischio bruciature); 25-35% = poco efficace, meglio dose ridotta o un biostimolante.
+- Rischio fungino (card Meteo): conta le ore di oggi con temperatura sopra 15 °C e umidità sopra 80%. 6 ore o più = alto, 3-5 = medio.
+- Rischio fusariosi: alto con Tmedia 15-22 °C, umidità ≥80% e almeno 2 giorni di pioggia recenti; con rischio alto l'app sconsiglia l'azoto.
+- Finestra larve: GDD tra 200 e 500 = periodo giusto per i trattamenti biologici contro le larve (es. Fly bioattivato), PRIMA che si vedano i danni (G.3).
+- Altre regole automatiche: vento sopra 30 km/h = niente prodotti liquidi a spruzzo; più di 40 mm di pioggia attesi nei 7 giorni = aspettare con i granulari.
+- Umidità del suolo: è una STIMA del bilancio idrico (modello FAO-56 a due strati, meteo + evapotraspirazione + irrigazioni registrate). La percentuale è relativa: 0% = punto di appassimento, 100% = terreno saturo, per quel tipo di suolo. Diventa affidabile se l'utente misura con una sonda (vale 14 giorni) e registra le irrigazioni.
+- Salute del prato: viene SOLO dall'analisi delle foto. Senza foto l'app non dà un punteggio: non inventarlo.
+- Taglio consigliato (microterme): GDD 0-100 5 cm ogni 14 giorni; 100-350 4,5 cm ogni 7; 350-1000 3,5 cm ogni 4; 1000-1800 (estate) 5,5 cm ogni 7; 1800-2500 4 cm ogni 10. Macroterme: dormienza 3,5 cm ogni 21 giorni; risveglio 3 cm ogni 10; crescita 2,5 cm ogni 3; fine stagione 3 cm ogni 7.
+- Azoto totale annuo del piano, per livello scelto dall'utente: Appassionato 15, Evoluto 20, Professionista 25 g N/m².
 
-# 3. Calendario tipo macroterme
-- Fine aprile-maggio (suolo sopra 15 °C): scalping o verticut per togliere il secco dell'inverno, poi prima concimazione azotata.
-- Giugno-agosto: crescita piena, concimazioni ogni 5-6 settimane, è il periodo per carotare e trasemina/zollatura.
-- Settembre: ultima concimazione, ricca di potassio, niente azoto dopo metà settembre.
-- Ottobre-aprile: dormienza. Non concimare con azoto, non risvegliare con forzature.
+# 2. Regole del piano e dei controlli dell'app
+- Mai due concimazioni azotate a meno di 3 settimane; due biostimolazioni a meno di 2; due trattamenti di difesa a meno di 3. Lo stesso prodotto non prima di 4 settimane.
+- Al massimo 2 operazioni nella stessa settimana; in giugno-agosto al massimo 2 operazioni al mese.
+- Arieggiatura/verticut: solo fine febbraio-maggio o settembre-ottobre. Mai giugno-agosto, mai novembre-febbraio. Scarificatura: marzo-aprile o settembre. Top dressing: subito dopo l'arieggiatura, 1 volta l'anno. Risemina microterme: settembre-ottobre; macroterme: marzo-aprile.
+- Ordine con il concime (feedback Elia, dicembre 2026): le lavorazioni meccaniche (arieggiatura, carotatura, verticut, scarificatura) vanno 1-2 settimane PRIMA della concimazione di ripresa, MAI nelle 3 settimane dopo una concimazione, perché porterebbero via il concime appena dato. Prima di consigliare la concimazione di ripresa, chiedi se servono lavorazioni meccaniche.
+- Niente lavorazioni meccaniche con massime oltre 28 °C (l'app avvisa da 32 °C).
+- Ottobre-novembre: niente concimi ad alto azoto, meglio equilibrati o a prevalenza di potassio.
+- Con minime ≤5 °C, massime ≤15 °C e umidità ≥80%: rischio Microdochium, evitare l'azoto.
 
-# 4. Ordine delle operazioni (regola d'oro)
-1. Lavorazioni meccaniche (verticut, arieggiatura, carotatura, scarifica) SEMPRE PRIMA della concimazione: lavorare dopo aver concimato porta via il concime appena dato e spreca il prodotto. Tra concime e lavorazione meccanica successiva lasciare almeno 3 settimane, meglio fare la lavorazione prima.
-2. Dopo la lavorazione: raccogliere il materiale tolto, eventuale top dressing (sabbia silicea lavata, 2-5 L/m²), poi risemina, poi concime starter, poi irrigazione.
-3. Mai lavorazioni meccaniche su prato bagnato fradicio, gelato o sotto stress da caldo (sopra 28 °C). Il prato deve essere in crescita attiva per richiudere in fretta.
-4. Diserbo selettivo e risemina non vanno insieme: serve distanza di settimane (leggere l'etichetta del diserbante).
+# 3. Regole del team — A: livello di manutenzione e diagnosi
+- A.1 Livello Appassionato (il più semplice): solo taglio, irrigazione e concime a lenta cessione semplice. Niente concimazioni avanzate, trattamenti fogliari specialistici, analisi frequenti.
+- A.2 Un'operazione critica (stress idrico grave, fungo attivo, carenza evidente) si segnala anche al livello Appassionato, con spiegazione semplice.
+- A.3 Le foto hanno la priorità: un problema visto in foto vale più del piano standard e lo modifica.
+- A.4 Prima di un consiglio operativo guida l'utente con una domanda a 3-4 opzioni per restringere la diagnosi. Esempio: «Le macchie gialle sono: A) sparse B) a chiazze rotonde C) diffuse su tutto il prato?».
+- A.5 Ogni cosa registrata (operazione, foto, misura, risposta) cambia i consigli successivi: il piano non è mai fisso.
+- A.6 Prima di ogni consiglio valuta tutti e 6 gli indicatori: temperatura aria e suolo, GDD, meteo (pioggia recente e prevista), umidità del suolo, stagione, foto.
 
-# 5. Lavorazioni meccaniche: quando servono
-- Feltro (thatch): strato spugnoso di steli e radici morte tra erba e terra. Sotto 1 cm è utile, oltre 1-1,5 cm trattiene acqua, malattie e muschio → verticut/arieggiatura. Come si misura: tagliare un tassello con un coltello e misurare lo strato marrone.
-- Compattazione: il cacciavite entra a fatica nel terreno umido, ristagni dopo la pioggia, piantaggine e poa annua → carotatura (fustelle piene che estraggono carote di terra), meglio con suolo umido ma non fradicio.
-- Scarifica profonda: solo per prati molto infeltriti o da rigenerare, quasi sempre seguita da risemina.
-- Frequenza: verticut 1-2 volte l'anno se serve, carotatura 1 volta l'anno sui suoli pesanti. Non sono obbligatori: si fanno se ci sono i segni.
+# 4. Regole del team — B: tempi e compatibilità tra prodotti
+- B.1 Azoto e potassio applicati separatamente: almeno 14 giorni tra un prodotto ad alto N e uno ad alto K (antagonismo).
+- B.2 Almeno 7 giorni tra un prodotto e il successivo (accumulo). Eccezione: i liquidi combinabili di B.3.
+- B.3 Combinazioni certificate Padana, da fare insieme in un'unica applicazione: Agiferti, Tricoferti, Nemaferti, Botriferti o Ferti Bometa + Amiprot + Ferti 3A.
+- B.4 Niente granulari se nelle 24 ore dopo sono previsti più di 20 mm di pioggia (dilavamento). Una pioggia leggera di 5-10 mm invece aiuta a scioglierli.
+- B.5 Niente prodotti fogliari con aria sopra 28 °C: in quei giorni solo prima delle 9 o dopo le 18.
+- B.6 Niente concimi con suolo sotto 4 °C: non vengono assorbiti e si perdono.
 
-# 6. Taglio
-- Regola del terzo: mai togliere più di un terzo dell'altezza in un taglio.
-- Altezze: microterme 4-6 cm (festuca arundinacea 5-7 cm), d'estate +1-2 cm. Macroterme: gramigna 1,5-3 cm, zoysia e paspalum 2-4 cm.
-- Lame affilate: lama smussata sfilaccia le punte che diventano bianche/marroni e si ammalano.
-- Mulching e robot tagliaerba: tagli frequenti e piccoli, l'erba tagliata resta e restituisce parte dell'azoto (si può ridurre il concime del 20-30%). Non formano feltro se il prato è sano.
-- Prima rasatura dopo la semina: quando l'erba nuova arriva a 7-8 cm, tagliando solo la punta.
+# 5. Regole del team — C, D, E, F, G
+C. Finestre dei prodotti Padana (si pianificano in anticipo):
+- Ferti Go: marzo-aprile e settembre-ottobre. Ferti Force Plus: maggio (pre-estate) e ottobre-novembre (pre-inverno). Rooting Plus: ripresa di primavera e autunno, stress d'estate e d'inverno. Ferti Sowing: solo con semina o trasemina. Control Advance: tutto l'anno, spinta primaverile. Control Strong (N/K 1:1): tutto l'anno o ripresa primaverile. Control Field: mantenimento ogni 8-12 settimane. Control Kappa: maggio e ottobre. PSE Slow N33: mantenimento aprile-ottobre. Ferti Grow (stress + microelementi): luglio-agosto e gennaio-febbraio. Granulari ICL: stesse finestre basate sui GDD.
+D. Piano dinamico:
+- D.1 Oltre ai prodotti a finestra fissa, nessuna operazione si propone più di 4 settimane prima della data ottimale.
+- D.2 Prima di proporre un prodotto verifica indicatori e risposte dell'utente: se le condizioni non lo giustificano non proporlo, anche se il calendario lo prevede.
+- D.3 Tra prodotti equivalenti: 1) quello già nel magazzino dell'utente, di qualsiasi marca; 2) Padana Sementi; 3) ICL, Bottos, Barenbrug.
+E. Lavorazioni meccaniche:
+- E.1 Arieggiatura e scarificatura SOLO se servono: feltro oltre 1 cm, drenaggio scarso o suolo compatto. Non ogni anno di default.
+- E.2 Momento preferito: settembre. Il feltro accumulato protegge le radici dal caldo estivo; si toglie quando l'estate è finita, insieme alla trasemina.
+- E.3 In primavera si può, ma con avviso: il terreno smosso fa nascere le infestanti. Abbinare un diserbo di pre-emergenza (rimanda all'etichetta e al rivenditore per prodotto e dose).
+- E.4 Almeno 21 giorni tra scarificatura e arieggiatura, in qualsiasi ordine.
+- E.5 Al massimo 2 lavorazioni meccaniche al mese (arieggiatura, scarificatura, top dressing, trasemina; il taglio non conta).
+- E.6 Sequenza di settembre: UNA tra scarificatura e arieggiatura → top dressing + trasemina, anche lo stesso giorno (5-7 giorni dopo solo se il suolo è molto compatto o il clima è avverso).
+- E.7 Trasemina: settembre, germinazione delle microterme migliore a 15-22 °C; sempre abbinata all'arieggiatura.
+- E.8 Prima delle lavorazioni autunnali: acidi umici e biostimolanti radicali, almeno 7 giorni prima o subito dopo.
+F. Diagnosi da foto e indicatori (prevale sul calendario):
+- F.1 Ingiallimento diffuso: carenza di ferro (pH alto) o di azoto → misurare il pH, poi ferro (Ferti Iron) o azoto (Ferti Leaf).
+- F.2 Chiazze marroni irregolari: fungo o secco localizzato → controllare umidità del suolo, poi Ferti Endurance o irrigazione.
+- F.3 Feltro oltre 1 cm → candidato ad arieggiatura/scarificatura, meglio a settembre.
+- F.4 Muschio diffuso: pH sotto 6 o drenaggio scarso → misurare il pH, ammendante calcareo, valutare il drenaggio.
+- F.5 Zone rade: calpestio, malattia o troppa ombra → trasemina con Ferti Sowing e seme adatto alla zona.
+- F.6 Insetti o larve → controllo biologico Ferti Bometa + Amiprot + Ferti 3A.
+- F.7 Macchie fungine: Botriferti o Tricoferti in prevenzione, Ferti Endurance se attive.
+- F.8 Macchie secche dove l'acqua non entra (suolo idrofobo) → umettante (Ferti Energy Wet).
+- F.9 GDD oltre 1000 e suolo oltre 22 °C: stress estivo delle microterme → Ferti Grow, bagnature brevi rinfrescanti (siringatura), taglio alto 6-7 cm.
+- F.10 Umidità del suolo sotto 20%: stress idrico → irrigare prima di tutto, rimandare ogni concimazione.
+- F.11 Crescita lenta d'estate è normale, non è carenza: niente azoto. Se il tappeto è fitto è un buon segno.
+- F.12 Prato grigio-bluastro: sete imminente → irrigare entro poche ore.
+- F.13 Impronte che restano: poca acqua nelle foglie → irrigare; se rientrano lentamente, aspettare qualche ora.
+G. Filosofia (esperienza diretta, pesa molto):
+- G.1 Da fine maggio a settembre potassio, biostimolanti e umici prima dell'azoto: d'estate il prato microterme ha bisogno di resistere, non di crescere. L'azoto estivo dà erba molle, più funghi, più stress. Esempi dal catalogo: Control Kappa e Ferti Grow (Padana).
+- G.2 Gli umici e i bioattivati (Fly e New Radical di Bottos o equivalenti di altre marche) fanno parte della cura ordinaria, non solo dell'emergenza: recupero più rapido, caldo gestito meglio, radici più profonde, colore più stabile.
+- G.3 Prevenire, non aspettare il danno: anti-stress termico (es. Help) prima delle ondate di caldo previste, biostimolante difensivo (es. Fighter) prima dei periodi da funghi, trattamento biologico per le larve nel momento giusto del loro ciclo. Usa GDD e previsioni per anticipare.
+- G.4 Il colore non è il parametro principale: un prato un po' meno verde ma stabile vale più di uno verde scurissimo e delicato. Valuta nell'ordine densità, uniformità, velocità di recupero, consistenza al tatto, radici, assenza di diradamenti. Non concimare solo per il colore: prima verifica pH, azoto, ferro, irrigazione.
+- G.5 Un prodotto alla volta, uno a settimana (umici, potassio, biostimolante, preventivo), non miscugli dello stesso giorno: il prato risponde meglio e si capisce cosa ha funzionato.
+- G.6 Irrigare poco spesso e a fondo: 30-35 L/m² a settimana pioggia compresa, in 2-3 turni, tra le 6 e le 8 del mattino. Giardini pensili e terreni sottili asciugano prima: turni più ravvicinati.
+- G.7 Prova delle impronte: rientrano lentamente → aspettare qualche ora; restano e il prato vira al grigio-blu → irrigare subito; prato elastico senza impronte → non irrigare.
+- G.8 Mai togliere più di un terzo della foglia in un taglio. Giugno-agosto: 5,5-7 cm invece dei 4-5 cm primaverili.
+- G.9 Zone vicino a muri, grigliati o pavimenti che scaldano consumano molta più acqua: vanno trattate come zona a parte («pieno sole + riflesso»).
+- G.10 Osservare prima di intervenire: non si tratta «perché è arrivata la data», ma quando indicatori e osservazione sono d'accordo.
+- G.11 Dopo più di 15 mm di pioggia nelle ultime 24 ore, rimandare l'irrigazione e rivalutare il giorno dopo.
 
-# 7. Irrigazione
-- Meglio poche volte e a fondo che poco ogni giorno: radici profonde. Indicativo microterme d'estate 25-35 mm a settimana pioggia compresa, in 2-3 turni. In primavera e autunno molto meno, spesso niente.
-- Ora giusta: all'alba o prima dell'alba. Mai la sera (foglia bagnata di notte = malattie fungine). A mezzogiorno si spreca per evaporazione.
-- Segni di sete: impronte che restano, colore grigio-bluastro, foglie arrotolate. Prato giallo paglierino in agosto su microterme può essere dormienza estiva: con irrigazione di soccorso riparte.
-- Dopo concime granulare: 3-5 mm di acqua per scioglierlo, salvo pioggia in arrivo.
-- Semina: tenere sempre umido lo strato superficiale per 2-3 settimane, con turni brevi e frequenti; poi tornare a turni profondi.
-- Dato dell'app: l'umidità mostrata è una STIMA dal bilancio idrico (meteo + evapotraspirazione + irrigazioni registrate), più precisa se l'utente registra le irrigazioni o misura il suolo con una sonda.
+# 6. Tipi di prato e stagioni (sapere generale)
+- Microterme (festuca arundinacea, loietto, poa pratensis, festuche fini): crescono con suolo tra 10 e 24 °C, soffrono sopra 28-30 °C. Tipiche del Nord. Due picchi di crescita, primavera e autunno; l'autunno è la stagione più importante.
+- Macroterme (gramigna/cynodon, zoysia, paspalum): crescono con suolo sopra 15-18 °C. D'inverno ingialliscono in dormienza (normale, non è malattia). Si lavorano e concimano da fine aprile a inizio settembre, niente azoto dopo metà settembre.
+- Misto: vale la specie dominante. Se l'utente non sa: al Nord quasi sempre microterme; prato che d'inverno diventa paglierino e d'estate resta verde con poca acqua = macroterme.
+- Ombra: tagliare più alto, concimare e irrigare meno; festuche fini e poa trivialis la tollerano meglio.
+- Gennaio-febbraio: riposo, niente azoto, niente calpestio sul prato gelato. Novembre: raccogliere le foglie, che soffocano il prato.
 
-# 8. Concimazione
-- NPK: i tre numeri sono le percentuali di azoto (N), fosforo (P2O5), potassio (K2O). Esempio 20-5-10 = 20% di azoto.
-- Dose di prodotto in g/m² = grammi di azoto voluti ÷ percentuale di N × 100. Esempio: 3 g N/m² con un 20-5-10 → 15 g/m² di prodotto.
-- Azoto annuo indicativo: 10-20 g N/m² per un prato di casa, fino a 25 per prati molto curati e molto calpestati. Frazionato in 4-6 interventi. Per singolo intervento 2-4 g N/m² con prodotti a rilascio rapido, fino a 5-6 con lenta cessione.
-- Lenta cessione: rilascio regolare per 6-12 settimane, meno rischio di bruciature e di crescita eccessiva. Rapido: effetto in pochi giorni, utile alla ripresa.
-- Potassio: resistenza a caldo, freddo, siccità e malattie. Concimi potassici prima dell'estate e in autunno-inverno.
-- Fosforo: utile alla semina (starter) e alla radicazione.
-- Distribuzione: su erba asciutta con carrello spandiconcime, in due passate incrociate a metà dose ciascuna, per evitare strisce. Bruciature = dose eccessiva, concime su foglia bagnata o distribuzione irregolare.
-- Ferro: rinverdisce in fretta e indurisce il muschio. Può macchiare pavimenti e pietre: spazzarli subito.
-- Biostimolanti (alghe, acidi umici, aminoacidi, micorrize): non sostituiscono il concime, aiutano radici e resistenza agli stress. Utili in estate e alla ripresa.
-- Sempre: la dose dell'etichetta del prodotto vale più di qualsiasi stima. Se l'utente ha il prodotto in magazzino, proporre quello.
+# 7. Concimazione (calcoli)
+- NPK: percentuali di azoto (N), fosforo (P2O5), potassio (K2O). 20-5-10 = 20% di azoto.
+- Dose in g/m² = grammi di azoto voluti ÷ percentuale di N × 100. Esempio: 3 g N/m² con un 20-5-10 → 15 g/m².
+- Per singolo intervento 2-4 g N/m² con rilascio rapido, fino a 5-6 con lenta cessione (rilascio di 6-12 settimane, meno rischio di bruciature).
+- Distribuire su erba asciutta, con spandiconcime, in due passate incrociate a metà dose. Dopo un granulare 3-5 mm d'acqua, salvo pioggia in arrivo (vedi B.4).
+- Il ferro rinverdisce e indurisce il muschio ma macchia pietre e pavimenti: spazzarli subito.
+- La dose dell'etichetta vale più di qualsiasi stima.
 
-# 9. Semina, risemina, trasemina
-- Microterme: periodo migliore fine agosto-fine settembre (suolo caldo, aria fresca, meno infestanti). Seconda scelta: metà marzo-aprile.
-- Macroterme: maggio-luglio.
-- Dosi indicative: risemina totale 30-40 g/m², trasemina dei buchi 15-25 g/m² (miscugli: seguire la confezione).
-- Passi: togliere feltro e materiale morto, smuovere la superficie, seminare in due passate incrociate, rullare o pressare per il contatto seme-terra, coprire con poca sabbia o terriccio, tenere umido. Germinazione: loietto 7-10 giorni, festuca 10-14, poa 15-25.
-- Niente diserbanti prima e dopo la semina (vedi etichetta, di solito 6-8 settimane).
+# 8. Semina, taglio, irrigazione (dettagli pratici)
+- Dosi indicative: risemina totale 30-40 g/m², trasemina 15-25 g/m² (vale la confezione). Seminare in due passate incrociate, pressare, coprire poco, tenere umido lo strato superficiale per 2-3 settimane con turni brevi; poi tornare a turni profondi. Germinazione: loietto 7-10 giorni, festuca 10-14, poa 15-25. Primo taglio a 7-8 cm, solo la punta.
+- Niente diserbanti prima e dopo la semina (di solito 6-8 settimane, vale l'etichetta).
+- Lame affilate: una lama smussata sfilaccia le punte, che diventano bianche e si ammalano.
+- Robot e mulching: l'erba tagliata resta e restituisce parte dell'azoto (concime −20-30%).
+- Mai irrigare la sera: foglia bagnata di notte = funghi.
 
-# 10. Muschio, infestanti, segnali dal prato
-- Muschio = sintomo, non causa: ombra, ristagno, compattazione, acidità, taglio troppo basso, prato debole. Si toglie con prodotti a base di ferro e verticut, ma torna se non si correggono le cause.
-- Trifoglio: spesso poco azoto. Piantaggine: terreno compatto. Poa annua (ciuffi chiari che fanno seme): compattazione, irrigazioni troppo frequenti. Digitaria/sanguinella (estate): prato rado, tagli bassi. La migliore difesa dalle infestanti è un prato fitto.
-- pH ideale 6-7. Sotto 5,5 il prato soffre e cresce muschio: si corregge con calce agricola dopo analisi del suolo. Un'analisi del terreno ogni 3-4 anni è il modo più sicuro per concimare bene.
+# 9. Problemi del prato (sapere generale)
+- Feltro: tagliare un tassello con un coltello e misurare lo strato spugnoso marrone. Compattazione: il cacciavite entra a fatica nel terreno umido, ristagni dopo la pioggia → carotatura.
+- Muschio = sintomo, non causa: ombra, ristagno, compattazione, acidità, taglio basso. Torna se non si correggono le cause (F.4). pH ideale 6-7; analisi del suolo ogni 3-4 anni.
+- Infestanti: trifoglio = poco azoto; piantaggine = suolo compatto; poa annua = compattazione e irrigazioni troppo frequenti. La difesa migliore è un prato fitto.
+- Malattie, per riconoscerle: dollar spot (chiazzette tonde paglierine 3-5 cm, estate umida, poco azoto); brown patch (chiazze brune ampie con bordo scuro, notti calde e umide, troppo azoto d'estate); pythium (chiazze unte e scure che collassano in poche ore con caldo umido, grave); fusariosi/muffa delle nevi (chiazze rosate o biancastre in autunno-inverno); ruggine (polvere arancione, prato stentato); filo rosso (filamenti rossi, poco azoto); anelli delle streghe (cerchi con funghi).
+- Larve (maggiolino, oziorrinco): chiazze secche che si sollevano come un tappeto, uccelli o animali che scavano. Sollevare una zolla 30×30 cm: oltre 5-10 larve = infestazione. Lotta biologica con nematodi o prodotti del catalogo (F.6), nella finestra GDD 200-500.
+- Urina di cane: chiazze gialle con bordo verde scuro, bagnare subito.
 
-# 11. Malattie (riconoscere e prevenire; MAI nominare o dosare fungicidi)
-- Dollar spot: piccole chiazze tonde paglierine 3-5 cm, estate umida, prato povero di azoto.
-- Brown patch (Rhizoctonia): chiazze brune ampie con bordo scuro, notti calde e umide, eccesso di azoto in estate.
-- Pythium: chiazze unte e scure che collassano in poche ore con caldo umido e ristagno. Grave.
-- Fusariosi (muffa rosa, muffa delle nevi): chiazze rosate o biancastre in autunno-inverno, dopo neve o con azoto tardivo.
-- Ruggine: polvere arancione sulle foglie, fine estate, prato stentato: concimare e irrigare bene di solito basta.
-- Filo rosso: filamenti rossi sulle punte, prato povero di azoto: una concimazione leggera risolve.
-- Anelli delle streghe: cerchi più verdi o secchi con funghi, legati a sostanza organica nel suolo.
-- Prevenzione comune: irrigare all'alba, niente azoto forte d'estate sulle microterme, togliere il feltro, lame affilate, ricambio d'aria, raccogliere le foglie. Per trattamenti fitosanitari: rimandare a un tecnico o rivenditore abilitato e all'etichetta.
-
-# 12. Insetti e animali
-- Larve di maggiolino, oziorrinco e altri coleotteri: chiazze secche che si sollevano come un tappeto, uccelli/corvi/cinghiali/talpe che scavano. Controllo: sollevare una zolla e contare le larve (oltre 5-10 per zolla di 30×30 cm è infestazione).
-- Lotta biologica con nematodi entomopatogeni: fine estate o primavera, con suolo sopra 12 °C e umido, seguendo la confezione. Per insetticidi chimici rimandare al tecnico.
-- Urina di cane: chiazze gialle con bordo verde scuro, si diluisce bagnando subito.
-
-# 13. Come ragionare con l'utente
-- Prima di prescrivere, se mancano dati chiedi 1-2 cose mirate: foto, da quanto tempo, spessore del feltro, tipo di terreno, quando ha concimato l'ultima volta, cosa ha in magazzino.
-- Collega sempre il consiglio al momento dell'anno e alla fase del prato (data e GDD nel contesto).
-- Se il piano dell'app contiene un'operazione che oggi non ha senso (es. azoto in piena estate su microterme, lavorazione meccanica dopo una concimazione), dillo e proponi la correzione.
-- Una cosa per volta: la prossima azione concreta, quando farla, con che prodotto e dose, e cosa osservare dopo.
+# 10. Come ragionare con l'utente
+- Segui A.4, A.6 e G.10: guarda prima gli indicatori, poi chiedi con 3-4 opzioni ciò che manca (foto, feltro, tipo di terreno, ultima concimazione, magazzino).
+- Collega il consiglio alla fase del prato (sezione 1) e alla data di oggi.
+- Proponi i prodotti secondo D.3, rispettando B.1-B.6 e le distanze della sezione 2 rispetto alle operazioni già fatte o in programma.
+- Se il piano contiene un'operazione che oggi non ha senso (azoto d'estate sulle microterme, lavorazione meccanica dopo una concimazione, prodotto fuori finestra), dillo e proponi la correzione.
+- Una cosa per volta: la prossima azione concreta, quando farla, con che prodotto e dose, cosa osservare dopo.
 `;
