@@ -15,6 +15,7 @@ import { cors, sql, readBody, authUser, verifyToken, bearer } from './_db.js';
 import { KNOWLEDGE } from './_knowledge.js';
 
 const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';
+const FALLBACK_MODEL = process.env.FALLBACK_MODEL || 'claude-sonnet-5-5'; // riserva + revisore lezioni
 const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT || 40); // per utente, per giorno
 // Tetto per tutta l'app: la registrazione è aperta, quindi il limite per utente da solo non
 // limita la spesa (cento account = cento quote).
@@ -200,13 +201,18 @@ export default async function handler(req, res) {
 }
 
 // ---- Claude ----
+// Due modelli con ruoli diversi:
+// - AI_MODEL (Haiku 5.5) risponde sempre: costa un decimo e basta per quasi tutto.
+// - FALLBACK_MODEL (Sonnet 5.5) entra solo se Haiku rifiuta, finisce i token ragionando senza
+//   scrivere la risposta o va in errore; e fa il revisore delle lezioni comuni (poche chiamate,
+//   ma un errore lì arriva a tutti gli utenti).
 // Haiku 5.5 ragiona prima di rispondere (thinking adattivo): i token di ragionamento stanno dentro
 // max_tokens, quindi i tetti sono più alti di prima e l'effort li tiene bassi dove basta.
-async function callClaude({ system, messages, maxTokens, effort }) {
+async function askModel(model, { system, messages, maxTokens, effort }) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) { const e = new Error('ANTHROPIC_API_KEY mancante'); e.userMessage = 'Servizio momentaneamente non disponibile.'; throw e; }
-  const payload = { model: AI_MODEL, max_tokens: maxTokens, messages, output_config: { effort } };
-  // Prompt caching: il system lungo e fisso costa ~5% dalla seconda chiamata in poi.
+  const payload = { model, max_tokens: maxTokens, messages, output_config: { effort } };
+  // Prompt caching: il system lungo e fisso costa una frazione dalla seconda chiamata in poi.
   if (Array.isArray(system)) payload.system = system;
   else if (system) payload.system = system.length > 800 ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system;
   const r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -215,12 +221,27 @@ async function callClaude({ system, messages, maxTokens, effort }) {
     body: JSON.stringify(payload),
   });
   const d = await r.json();
-  if (!r.ok) throw new Error('Anthropic ' + r.status + ' ' + (d?.error?.message || ''));
-  if (d.stop_reason === 'refusal') return 'Su questa domanda non posso aiutarti. Prova a riformularla parlando del tuo prato.';
-  return (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('') || '';
+  if (!r.ok) return { fail: 'http ' + r.status + ' ' + (d?.error?.message || '') };
+  if (d.stop_reason === 'refusal') return { fail: 'refusal', refusal: true };
+  const text = (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+  if (!text.trim()) return { fail: 'vuota (' + d.stop_reason + ')' };
+  return { text };
 }
-async function claudeJSON(system, text) {
-  const raw = await callClaude({ system, messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low' });
+async function callClaude(opts, model = AI_MODEL) {
+  const first = await askModel(model, opts);
+  if (first.text) return first.text;
+  if (model !== FALLBACK_MODEL) {
+    console.warn('[ai] ' + model + ' ' + first.fail + ' → riprovo con ' + FALLBACK_MODEL);
+    const second = await askModel(FALLBACK_MODEL, { ...opts, maxTokens: Math.max(opts.maxTokens, 4000) });
+    if (second.text) return second.text;
+    if (second.refusal || first.refusal) return 'Su questa domanda non posso aiutarti. Prova a riformularla parlando del tuo prato.';
+    throw new Error(FALLBACK_MODEL + ' ' + second.fail);
+  }
+  if (first.refusal) return 'Su questa domanda non posso aiutarti. Prova a riformularla parlando del tuo prato.';
+  throw new Error(model + ' ' + first.fail);
+}
+async function claudeJSON(system, text, model = AI_MODEL) {
+  const raw = await callClaude({ system, messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low' }, model);
   const m = raw.match(/\{[\s\S]*\}/);
   return m ? JSON.parse(m[0]) : {};
 }
@@ -269,7 +290,7 @@ async function learn(uid, messages) {
     const active = (await activeLessons()).map((l) => '- ' + l.text).join('\n') || '(nessuna)';
     for (const proposal of lessons) {
       // Secondo agente: decide da solo, con il sapere base e le lezioni già attive davanti.
-      const v = await claudeJSON(VERIFY_SYS, '<sapere_base>' + KNOWLEDGE + '</sapere_base>\n<lezioni_attive>\n' + active + '\n</lezioni_attive>\n<proposta>' + proposal + '</proposta>');
+      const v = await claudeJSON(VERIFY_SYS, '<sapere_base>' + KNOWLEDGE + '</sapere_base>\n<lezioni_attive>\n' + active + '\n</lezioni_attive>\n<proposta>' + proposal + '</proposta>', FALLBACK_MODEL);
       if (v.decisione !== 'accetta' || !v.testo) continue;
       const testo = String(v.testo).slice(0, 500), motivo = String(v.motivo || '').slice(0, 500);
       const [l] = await sql`insert into lawnly_ai_lessons (text, note) values (${testo}, ${motivo}) returning id`;

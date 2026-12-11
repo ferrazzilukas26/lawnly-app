@@ -25,8 +25,11 @@ mock.module('../api/_db.js', { namedExports: {
 
 const calls = [];
 let replies = [];
+let scripted = []; // risposte grezze forzate (rifiuto, vuota, errore) prima di quelle normali
 globalThis.fetch = async (url, opts) => {
   const body = JSON.parse(opts.body); calls.push(body);
+  const s = scripted.shift();
+  if (s) return { ok: s.ok !== false, status: s.status || 200, json: async () => s.body };
   return { ok: true, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: replies.shift() ?? 'ok' }] }) };
 };
 process.env.ANTHROPIC_API_KEY = 'x';
@@ -76,4 +79,28 @@ test('passthrough del resto dell\'app: effort basso e margine sui token', async 
   replies = ['{}'];
   await run({ system: 'piano', max_tokens: 4000, messages: [{ role: 'user', content: 'genera' }] });
   assert.equal(calls.at(-1).output_config.effort, 'low'); assert.equal(calls.at(-1).max_tokens, 5000);
+});
+
+test('revisore delle lezioni su Sonnet 5.5', async () => {
+  replies = [JSON.stringify({ memoria: [], lezioni: ['Proposta'] }), JSON.stringify({ decisione: 'scarta', motivo: 'no' })];
+  await run({ action: 'learn', messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }] });
+  assert.equal(calls.at(-2).model, 'claude-haiku-5-5'); assert.equal(calls.at(-1).model, 'claude-sonnet-5-5');
+});
+
+test('riserva Sonnet: rifiuto, risposta vuota per token finiti, errore HTTP', async () => {
+  for (const s of [{ body: { stop_reason: 'refusal', content: [] } },
+    { body: { stop_reason: 'max_tokens', content: [{ type: 'thinking', thinking: '' }] } },
+    { ok: false, status: 529, body: { error: { message: 'overloaded' } } }]) {
+    scripted = [s]; replies = ['risposta di riserva'];
+    const r = await run({ action: 'chat', messages: [{ role: 'user', content: 'domanda' }], context: '' });
+    assert.equal(r.j.content[0].text, 'risposta di riserva');
+    assert.equal(calls.at(-2).model, 'claude-haiku-5-5'); assert.equal(calls.at(-1).model, 'claude-sonnet-5-5');
+    assert.ok(calls.at(-1).max_tokens >= 4000);
+  }
+});
+
+test('rifiuto anche da Sonnet: messaggio gentile, niente errore', async () => {
+  scripted = [{ body: { stop_reason: 'refusal', content: [] } }, { body: { stop_reason: 'refusal', content: [] } }];
+  const r = await run({ action: 'chat', messages: [{ role: 'user', content: 'x' }], context: '' });
+  assert.equal(r.c, 200); assert.match(r.j.content[0].text, /non posso aiutarti/);
 });
