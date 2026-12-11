@@ -31,7 +31,7 @@ button.send{width:100%;margin-top:14px;padding:12px;border:none;border-radius:12
 .i-head b{font-size:13px}
 .tag{font-size:10px;font-weight:700;padding:2px 9px;border-radius:99px}
 .t-bug{background:#FEE2E2;color:#B91C1C}.t-migl{background:#EEF2FF;color:#4338CA}.t-val{background:#ECFDF5;color:#047857}
-.s-aperto{background:#FEF9C3;color:#92400E}.s-in_lavorazione{background:#DBEAFE;color:#1D4ED8}.s-risolto{background:#DCFCE7;color:#166534}
+.s-aperto{background:#FEF9C3;color:#92400E}.s-in_lavorazione{background:#DBEAFE;color:#1D4ED8}.s-risolto{background:#DCFCE7;color:#166534}.s-scartato{background:#F3F4F6;color:#6B7280;text-decoration:line-through}
 @media(prefers-color-scheme:dark){
 .t-bug{background:#B91C1C33;color:#FCA5A5}.t-migl{background:#4338CA33;color:#A5B4FC}.t-val{background:#04785733;color:#6EE7B7}
 .s-aperto{background:#92400E33;color:#FCD34D}.s-in_lavorazione{background:#1D4ED833;color:#93C5FD}.s-risolto{background:#16653433;color:#86EFAC}}
@@ -109,6 +109,7 @@ th{color:var(--muted);font-size:10px;text-transform:uppercase;border-top:none}
     <div class="chip" data-v="aperto">Aperti</div>
     <div class="chip" data-v="in_lavorazione">In lavorazione</div>
     <div class="chip" data-v="risolto">Risolti</div>
+    <div class="chip" data-v="scartato">Scartati</div>
   </div>
   <div id="list">Carico…</div>
 </div>
@@ -129,10 +130,10 @@ const KEY=(()=>{const u=new URL(location.href);const k=u.searchParams.get('k');
   try{return localStorage.getItem('lawnly_board_key')||'';}catch(e){return '';}})();
 const H=(extra)=>Object.assign({'x-board-key':KEY},extra||{});
 let who='',type='',rating=0,fStatus='',items=[];
-const NEXT={aperto:'in_lavorazione',in_lavorazione:'risolto',risolto:'aperto'};
+const NEXT={aperto:'in_lavorazione',in_lavorazione:'risolto',risolto:'scartato',scartato:'aperto'};
 const TAGC={bug:'t-bug',miglioramento:'t-migl',valutazione:'t-val'};
 const TLAB={bug:'BUG',miglioramento:'MIGLIORAMENTO',valutazione:'VALUTAZIONE'};
-const SLAB={aperto:'Aperto',in_lavorazione:'In lavorazione',risolto:'Risolto'};
+const SLAB={aperto:'Aperto',in_lavorazione:'In lavorazione',risolto:'Risolto',scartato:'Scartato'};
 
 function chips(id,cb){[...$(id).children].forEach(c=>c.onclick=()=>{[...$(id).children].forEach(x=>x.classList.remove('on'));c.classList.add('on');cb(c.dataset.v);});}
 chips('who',v=>who=v);
@@ -145,7 +146,7 @@ function fmtD(d){try{return new Date(d).toLocaleString('it-IT',{day:'numeric',mo
 function render(){
   const vs=items.filter(i=>i.type==='valutazione'&&i.rating);
   $('stAvg').textContent=vs.length?(vs.reduce((s,i)=>s+i.rating,0)/vs.length).toFixed(1)+'★':'—';
-  $('stOpen').textContent=items.filter(i=>i.status!=='risolto').length;
+  $('stOpen').textContent=items.filter(i=>i.status==='aperto'||i.status==='in_lavorazione').length;
   $('stDone').textContent=items.filter(i=>i.status==='risolto').length;
   const show=items.filter(i=>!fStatus||i.status===fStatus);
   $('list').innerHTML=show.length?show.map(i=>`

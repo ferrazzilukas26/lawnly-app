@@ -4,16 +4,17 @@
 //   response: { content:[{ text }] }   |   { error:{ message } }
 // Also handles the weather CORS proxy: { action:'wx-proxy', url }.
 //
-// Cheapest model by default (claude-haiku-4-5). The app's requested `model`
+// Cheapest model by default (claude-haiku-5-5). The app's requested `model`
 // field is ignored — every call uses AI_MODEL so cost stays bounded.
 //
 // Env vars (Vercel project settings, server-side only — never in the repo):
 //   ANTHROPIC_API_KEY   (https://console.anthropic.com -> API keys)
-//   AI_MODEL            optional, default 'claude-haiku-4-5'
+//   AI_MODEL            optional, default 'claude-haiku-5-5'
 
 import { cors, sql, readBody, authUser, verifyToken, bearer } from './_db.js';
+import { KNOWLEDGE } from './_knowledge.js';
 
-const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-4-5';
+const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';
 const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT || 40); // per utente, per giorno
 // Tetto per tutta l'app: la registrazione è aperta, quindi il limite per utente da solo non
 // limita la spesa (cento account = cento quote).
@@ -21,7 +22,7 @@ const GLOBAL_DAILY_LIMIT = Number(process.env.AI_GLOBAL_DAILY_LIMIT || 1000);
 // Una singola chiamata non può diventare arbitrariamente cara: testo (system + messaggi) e immagini.
 const TEXT_MAX = 100000; // caratteri, ~25k token
 const IMAGES_MAX = 4;
-const MAX_TOKENS = 4096; // il client non chiede mai più di 4000
+const MAX_TOKENS = 6000; // client max 4000 + margine per il ragionamento di Haiku 5.5
 
 // Host consentiti al proxy meteo: senza allowlist l'endpoint inoltra ovunque (SSRF).
 const WX_HOSTS = new Set([
@@ -125,19 +126,31 @@ export default async function handler(req, res) {
   // Da qui in poi si spende: serve un utente autenticato, con una quota giornaliera.
   const user = await authUser(req); // account esistente: un token di un account eliminato non spende quota AI
   if (!user || !user.uid) { res.status(401).json({ error: { message: 'login richiesto' } }); return; }
+  const uid = String(user.uid);
+
+  // Memoria del Dottor Verde: l'utente la vede e la cancella dal Profilo (non spende quota).
+  if (body.action === 'memory' || body.action === 'forget') {
+    try {
+      await brainTables();
+      if (body.action === 'forget') await sql`delete from lawnly_ai_memory where user_id = ${uid}`;
+      res.status(200).json({ facts: body.action === 'forget' ? [] : await userFacts(uid) });
+    } catch (e) {
+      console.error('[memory]', e.message);
+      res.status(500).json({ error: { message: 'Memoria non disponibile.' } });
+    }
+    return;
+  }
 
   const messages = Array.isArray(body.messages) ? body.messages : [];
-  const system = body.system || '';
-  const maxTokens = Math.min(Number(body.max_tokens) || 1500, MAX_TOKENS);
   if (!messages.length) { res.status(400).json({ error: { message: 'messages required' } }); return; }
-  const size = requestSize(system, messages);
+  const size = requestSize(body.system || body.context || '', messages);
   if (size.text > TEXT_MAX || size.images > IMAGES_MAX) {
     res.status(413).json({ error: { message: 'Richiesta troppo lunga: accorcia il messaggio.' } }); return;
   }
 
   // Se la quota non si può verificare si rifiuta: un guasto del database non deve togliere il limite.
   let over;
-  try { over = await overQuota(user.uid); }
+  try { over = await overQuota(uid); }
   catch (e) {
     console.error('[ai] quota non verificabile:', e.message);
     res.status(503).json({ error: { message: 'Servizio momentaneamente non disponibile. Riprova tra poco.' } }); return;
@@ -149,38 +162,147 @@ export default async function handler(req, res) {
     res.status(429).json({ error: { message: 'Il Dottor Verde ha raggiunto il limite di oggi. Riprova domani.' } }); return;
   }
 
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) { console.error('[ai] ANTHROPIC_API_KEY mancante'); res.status(503).json({ error: { message: 'Servizio momentaneamente non disponibile.' } }); return; }
-
   try {
-    const payload = { model: AI_MODEL, max_tokens: maxTokens, messages };
-    // Prompt caching: system come blocco cacheabile (TTL ~5min). Chiamate successive
-    // con lo stesso system pagano ~10% degli input token → costo minimo, qualità invariata.
-    if (system) {
-      const sysText = typeof system === 'string' ? system : String(system);
-      payload.system = sysText.length > 800
-        ? [{ type: 'text', text: sysText, cache_control: { type: 'ephemeral' } }]
-        : sysText;
-    }
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify(payload),
-    });
-    const d = await r.json();
-    if (!r.ok) {
-      console.error('[ai] Anthropic', r.status, d?.error?.message);
-      res.status(502).json({ error: { message: 'Il Dottor Verde non risponde. Riprova tra poco.' } });
+    // Dopo una conversazione: aggiorna la memoria dell'utente e propone lezioni al sapere comune.
+    if (body.action === 'learn') {
+      await brainTables();
+      const out = await learn(uid, messages);
+      res.status(200).json({ ok: true, ...out });
       return;
     }
-    const text = (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('') || '';
+    // Chat del Dottor Verde: sapere, lezioni, utente e memoria li mette il server, il telefono manda solo il contesto del giardino.
+    if (body.action === 'chat') {
+      await brainTables();
+      const [lessons, facts, prof] = await Promise.all([activeLessons(), userFacts(uid), userProfile(uid)]);
+      const today = new Date().toLocaleDateString('it-IT', { timeZone: 'Europe/Rome', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      const who = [prof.userName || prof.ownerName ? 'Nome: ' + (prof.userName || prof.ownerName) : 'Nome: non indicato (non inventarlo)',
+        prof.gardenName ? 'Giardino: ' + prof.gardenName : '', prof.audienceLevel ? 'Esperienza dichiarata: ' + prof.audienceLevel : ''].filter(Boolean).join('\n');
+      const system = [
+        { type: 'text', text: PERSONA + '\n\n<sapere_agronomico>' + KNOWLEDGE + '</sapere_agronomico>', cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: '<lezioni_dalla_comunita>\n' + (lessons.map((l) => '- ' + l.text).join('\n') || '(nessuna per ora)') + '\n</lezioni_dalla_comunita>', cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: '<oggi>' + today + '</oggi>\n<utente>\n' + who + '\nCosa ricordi di questo utente dalle conversazioni passate:\n' +
+          (facts.map((f) => '- ' + f).join('\n') || '(nessuna conversazione precedente)') + '\n</utente>\n' + String(body.context || '').slice(0, 8000) },
+      ];
+      const text = await callClaude({ system, messages, maxTokens: 3000, effort: 'medium' });
+      res.status(200).json({ content: [{ text }] });
+      return;
+    }
+    // Resto dell'app (piani, analisi foto, diagnosi): passthrough con il system del client.
+    const text = await callClaude({
+      system: body.system ? String(body.system) : '', messages,
+      maxTokens: Math.min((Number(body.max_tokens) || 1500) + 1000, MAX_TOKENS), effort: 'low',
+    });
     res.status(200).json({ content: [{ text }] });
   } catch (e) {
     console.error('[ai]', e.message);
-    res.status(502).json({ error: { message: 'Il Dottor Verde non risponde. Riprova tra poco.' } });
+    res.status(502).json({ error: { message: e.userMessage || 'Il Dottor Verde non risponde. Riprova tra poco.' } });
   }
 }
+
+// ---- Claude ----
+// Haiku 5.5 ragiona prima di rispondere (thinking adattivo): i token di ragionamento stanno dentro
+// max_tokens, quindi i tetti sono più alti di prima e l'effort li tiene bassi dove basta.
+async function callClaude({ system, messages, maxTokens, effort }) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) { const e = new Error('ANTHROPIC_API_KEY mancante'); e.userMessage = 'Servizio momentaneamente non disponibile.'; throw e; }
+  const payload = { model: AI_MODEL, max_tokens: maxTokens, messages, output_config: { effort } };
+  // Prompt caching: il system lungo e fisso costa ~5% dalla seconda chiamata in poi.
+  if (Array.isArray(system)) payload.system = system;
+  else if (system) payload.system = system.length > 800 ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system;
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify(payload),
+  });
+  const d = await r.json();
+  if (!r.ok) throw new Error('Anthropic ' + r.status + ' ' + (d?.error?.message || ''));
+  if (d.stop_reason === 'refusal') return 'Su questa domanda non posso aiutarti. Prova a riformularla parlando del tuo prato.';
+  return (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('') || '';
+}
+async function claudeJSON(system, text) {
+  const raw = await callClaude({ system, messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low' });
+  const m = raw.match(/\{[\s\S]*\}/);
+  return m ? JSON.parse(m[0]) : {};
+}
+
+// ---- Cervello del Dottor Verde: lezioni comuni + memoria per utente ----
+let _brainReady = false;
+async function brainTables() {
+  if (_brainReady) return;
+  await sql`create table if not exists lawnly_ai_lessons (
+    id serial primary key, text text not null, note text, board_id int, created_at timestamptz default now()
+  )`;
+  await sql`create table if not exists lawnly_ai_memory (
+    user_id text primary key, facts jsonb not null default '[]'::jsonb, updated_at timestamptz default now()
+  )`;
+  _brainReady = true;
+}
+// Una lezione vale finché Elia/Luca non segnano «Scartato» la sua voce in bacheca.
+async function activeLessons() {
+  return sql`select l.id, l.text from lawnly_ai_lessons l left join lawnly_feedback f on f.id = l.board_id
+    where coalesce(f.status, 'aperto') <> 'scartato' order by l.id limit 150`;
+}
+async function userFacts(uid) {
+  const [r] = await sql`select facts from lawnly_ai_memory where user_id = ${uid}`;
+  return Array.isArray(r?.facts) ? r.facts : [];
+}
+async function userProfile(uid) {
+  try { const [r] = await sql`select data->'profile' as p from app_state where user_id::text = ${uid}`; return r?.p || {}; }
+  catch { return {}; }
+}
+
+async function learn(uid, messages) {
+  const convo = messages.slice(-12).map((m) => {
+    const t = typeof m?.content === 'string' ? m.content : (Array.isArray(m?.content) ? m.content.filter((p) => p?.type === 'text').map((p) => p.text).join(' ') : '');
+    return (m?.role === 'user' ? 'UTENTE: ' : 'DOTTOR VERDE: ') + String(t).slice(0, 2500);
+  }).join('\n');
+  const facts = await userFacts(uid);
+  const out = await claudeJSON(LEARN_SYS, '<memoria_attuale>\n' + JSON.stringify(facts) + '\n</memoria_attuale>\n<conversazione>\n' + convo + '\n</conversazione>');
+  if (Array.isArray(out.memoria)) {
+    const next = out.memoria.map((f) => String(f).trim().slice(0, 240)).filter(Boolean).slice(0, 25);
+    await sql`insert into lawnly_ai_memory (user_id, facts, updated_at) values (${uid}, ${JSON.stringify(next)}::jsonb, now())
+      on conflict (user_id) do update set facts = excluded.facts, updated_at = now()`;
+  }
+  let accepted = 0;
+  const lessons = Array.isArray(out.lezioni) ? out.lezioni.map((l) => String(l).trim().slice(0, 500)).filter(Boolean).slice(0, 2) : [];
+  if (lessons.length) {
+    const active = (await activeLessons()).map((l) => '- ' + l.text).join('\n') || '(nessuna)';
+    for (const proposal of lessons) {
+      // Secondo agente: decide da solo, con il sapere base e le lezioni già attive davanti.
+      const v = await claudeJSON(VERIFY_SYS, '<sapere_base>' + KNOWLEDGE + '</sapere_base>\n<lezioni_attive>\n' + active + '\n</lezioni_attive>\n<proposta>' + proposal + '</proposta>');
+      if (v.decisione !== 'accetta' || !v.testo) continue;
+      const testo = String(v.testo).slice(0, 500), motivo = String(v.motivo || '').slice(0, 500);
+      const [l] = await sql`insert into lawnly_ai_lessons (text, note) values (${testo}, ${motivo}) returning id`;
+      try {
+        const [b] = await sql`insert into lawnly_feedback (author, type, section, text)
+          values ('Dottor Verde', 'valutazione', 'Dottor Verde ha imparato',
+          ${'Lezione #' + l.id + ': ' + testo + '\n\nPerché il revisore l\'ha accettata: ' + motivo + '\n\nÈ già attiva per tutti. Se è sbagliata segna questa voce «Scartato» e il Dottor Verde smette di usarla.'}) returning id`;
+        await sql`update lawnly_ai_lessons set board_id = ${b.id} where id = ${l.id}`;
+      } catch (e) { console.error('[learn] bacheca', e.message); }
+      accepted++;
+    }
+  }
+  return { facts: Array.isArray(out.memoria) ? out.memoria.length : facts.length, proposte: lessons.length, accettate: accepted };
+}
+
+const PERSONA = `Sei il Dottor Verde, l'agronomo di Lawnly: segui prati da giardino in Italia, soprattutto al Nord. Parli con il proprietario del prato, che può essere alle prime armi o esperto.
+Come rispondi:
+- Sempre in italiano, chiaro e concreto, frasi brevi. Prima la risposta, poi il perché in una riga. Niente elenchi lunghi: al massimo 3-4 punti.
+- Usa SEMPRE il contesto: la data di oggi, la fase del prato, il meteo, il piano in programma, il magazzino e ciò che ricordi di questo utente. Non chiedere cose che sai già.
+- Chiama l'utente per nome se lo conosci, con naturalezza (non a ogni messaggio). Se ricordi lavori o problemi passati, collegali («a settembre avevi fatto il verticut, quindi…»).
+- Il sapere agronomico qui sotto e le lezioni della comunità sono la tua base: hanno la precedenza sulle conoscenze generiche. Se una lezione della comunità contraddice il sapere di base, segui la lezione solo se è più specifica.
+- Se mancano dati per un consiglio sicuro, fai 1-2 domande mirate invece di tirare a indovinare.
+- Le operazioni del piano sono FUTURE: non dire che oggi è il giorno di un'operazione se la data dice altro.
+- Non nominare né dosare prodotti fitosanitari (fungicidi, insetticidi, diserbanti): spiega il problema, la prevenzione, e rimanda all'etichetta e a un tecnico. Dosi di concimi e biostimolanti: indica quella dell'etichetta o il calcolo dall'NPK, e ricorda che vale l'etichetta.
+- Sei un assistente basato su intelligenza artificiale: se serve, dillo. Puoi sbagliare: per decisioni costose suggerisci di verificare.
+Piano dell'app:
+Quando proponi UNA operazione concreta da aggiungere al calendario, chiedi sempre conferma e termina il messaggio con UNA riga esatta in questo formato (niente testo dopo): [[PLAN]]{"name":"...","category":"concimazione|irrigazione|meccanica|trattamento","date":"YYYY-MM-DD","product":"...","doseGm2":0}[[/PLAN]] — product e doseGm2 sono opzionali.
+Se l'utente conferma (anche solo "sì", "ok", "procedi", "aggiorna il piano"), riemetti il blocco [[PLAN]] con le operazioni concordate: senza quel blocco il calendario NON cambia, quindi non dire mai di averlo aggiornato. Per più operazioni usa un array: [[PLAN]][{...},{...}][[/PLAN]].`;
+
+const LEARN_SYS = `Leggi una conversazione tra un utente dell'app Lawnly e il Dottor Verde (assistente agronomo per prati). Rispondi SOLO con JSON valido: {"memoria":[...],"lezioni":[...]}.
+"memoria": l'elenco COMPLETO e aggiornato (massimo 25 voci, frasi brevi in terza persona) dei fatti utili e duraturi su questo utente e il suo prato: prato e terreno, problemi ricorrenti, attrezzatura (robot, impianto, sonda), lavori fatti con la data, prodotti che usa, preferenze, livello di esperienza. Parti dalla memoria attuale: aggiorna, unisci i doppioni, togli ciò che la conversazione smentisce, tieni il resto. MAI indirizzo, telefono, email, dati di salute o nomi di altre persone. Se la conversazione non aggiunge nulla, restituisci la memoria attuale invariata.
+"lezioni": da 0 a 2 regole agronomiche GENERALI, valide anche per altri prati, emerse dalla conversazione e che il Dottor Verde non conosceva o ha sbagliato (per esempio l'utente esperto lo corregge con una motivazione tecnica). Una frase ciascuna. Niente fatti personali, niente nomi o dosi di fitosanitari. Quasi sempre è []: proponi una lezione solo se è davvero nuova e motivata.`;
+
+const VERIFY_SYS = `Sei il revisore del sapere del Dottor Verde, assistente agronomo di un'app per prati da giardino in Italia. Ti arriva una regola proposta, estratta dalla conversazione con UN utente. Se l'accetti, verrà usata nelle risposte a TUTTI gli utenti, quindi un errore si diffonde.
+Accetta solo se tutte queste condizioni sono vere: è generale e non riguarda un singolo prato; è corretta secondo la buona pratica agronomica per tappeti erbosi; è coerente con il sapere di base e le lezioni attive, oppure corregge un loro errore evidente con una ragione tecnica solida; aggiunge qualcosa (non è un doppione); non contiene nomi o dosi di fitosanitari; non contiene dosi o periodi estremi o rischiosi. Nel dubbio scarta.
+Rispondi SOLO con JSON valido: {"decisione":"accetta" oppure "scarta","testo":"la regola riscritta chiara in una o due frasi","motivo":"perché, in una frase"}`;
