@@ -6398,12 +6398,21 @@ function Prato({prof,wx}){
   const [sheetZone,setSheetZone]=useState(null);
   const [anBusy,setAnBusy]=useState(false);
   const daAnalizzare=(zid)=>((S.get('dss_zone_photos',{})||{})[zid]||[]).filter(p=>p&&(p.b64||p.remoteId)&&typeof p.aiAnalysis?.score!=='number').length;
-  const analizzaZona=async(zid)=>{
+  const [fotoZona,setFotoZona]=useState(null);
+  const analizza=async(zids)=>{
     setAnBusy(true);
-    try{await enrichOnboardingPhotosWithAI({zoneId:zid});}finally{setAnBusy(false);}
-    if(daAnalizzare(zid)&&lawnlyZoneScore(zid)==null)showGlobalToast('Analisi non riuscita, riprova tra poco','error',6000);
+    try{for(const zid of zids)await enrichOnboardingPhotosWithAI({zoneId:zid});}finally{setAnBusy(false);}
+    if(zids.some(daAnalizzare))showGlobalToast('Alcune foto non sono state analizzate, riprova tra poco','error',6000);
     try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
   };
+  const analizzaZona=(zid)=>analizza([zid]);
+  const pendenti=zones.reduce((n,z)=>n+daAnalizzare(z.id),0);
+  const conFoto=zones.filter(z=>(zonePhotos[z.id]||[]).length).length;
+  const conVoto=zones.filter(z=>lawnlyZoneScore(z.id)!=null).length;
+  const votoDesc=overall!=null
+    ?(conVoto<zones.length?`Media delle ${conVoto===1?'zona analizzata':conVoto+' zone analizzate'} su ${zones.length}. Carica una foto delle altre per completare il voto.`:'Media dei voti AI delle tue zone, dall’ultima foto di ciascuna.')
+    :(pendenti?`Hai ${pendenti===1?'una foto':pendenti+' foto'} ancora da analizzare.`:(conFoto?'Le foto caricate non hanno ancora un voto.':'Carica una foto per ogni zona: l’AI ne valuta lo stato e calcola il voto.'));
+  const dataIt=(d)=>{const t=new Date(d);return isNaN(t)?String(d).slice(0,10):t.toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'});};
   const ringRef=useRef(null);
   useEffect(()=>{const el=ringRef.current;if(!el)return;const v=(overall==null)?0:overall/100;el.style.strokeDashoffset=213;requestAnimationFrame(()=>{requestAnimationFrame(()=>{el.style.strokeDashoffset=213*(1-v);});});},[overall]);
 
@@ -6440,8 +6449,9 @@ function Prato({prof,wx}){
 
     <div class="card fade"><div class="zhead">
       <div class="zring"><svg viewBox="0 0 78 78"><circle class="zring-bg" cx="39" cy="39" r="34"/><circle class="zring-fill" ref=${ringRef} cx="39" cy="39" r="34"/></svg><div class="zring-n">${overall==null?'—':html`<${Num} end=${overall}/>`}</div></div>
-      <div><div class="c-eye" style="margin-bottom:6px;">Voto analisi AI</div><div class="pv-desc">${overall==null?'Completa la diagnosi per ottenere il voto del tuo prato.':'Stato di salute complessivo calcolato dall’analisi AI sulle tue zone.'}</div></div>
+      <div><div class="c-eye" style="margin-bottom:6px;">Voto analisi AI</div><div class="pv-desc">${votoDesc}</div></div>
     </div>
+    ${pendenti?html`<button class="sh-save" style="margin:12px 0 4px" disabled=${anBusy} onClick=${()=>analizza(zones.map(z=>z.id).filter(daAnalizzare))}>${anBusy?'Analisi in corso…':'Analizza '+(pendenti===1?'la foto':pendenti+' foto')+' con l\u2019AI'}</button>`:''}
     <div class="pv-bar"><i style=${'width:'+(overall||0)+'%'}></i></div>
     <div style="margin-top:14px;">
       ${zones.map(z=>html`<div class="zrow" key=${z.id} onClick=${()=>setSheetZone(z)}><span class="zdot">${pin}</span><span class="zname"><b>${z.name||('Zona '+z.id)}</b><span>${zsub(z)}</span></span>${(()=>{const zs=lawnlyZoneScore(z.id);return html`<span class=${'zscore '+scoreCls(zs)}>${zs==null?'—':zs}</span>`;})()}<span class="zrow-chev">${chev}</span></div>`)}
@@ -6469,13 +6479,15 @@ function Prato({prof,wx}){
       <div style="font-size:12.5px;color:var(--t3);line-height:1.5;">Disegna o carica la mappa del tuo giardino per collegare zone, aiuole e piante alle cure. <b style="color:var(--amber-deep)">In arrivo.</b></div>
     </div>
 
+    ${fotoZona?html`<${FotoZonaSheet} prof=${prof} zona0=${fotoZona} onClose=${()=>setFotoZona(null)}/>`:''}
     ${sheetZone?html`<${ModalPortal}><div class="rdz" style="position:fixed;inset:0;z-index:200;padding:0;min-height:0;display:block;gap:0">
       <div class="ov on" onClick=${()=>setSheetZone(null)}></div>
       <div class="sheet on"><div class="sh-handle"></div><div class="sh-head"><div class="sh-title">${sheetZone.name||('Zona '+sheetZone.id)}</div><div class="sh-x" onClick=${()=>setSheetZone(null)}>${closeX}</div></div>
         <div class="sh-body">
           <div class="zp-desc"><b>${zsub(sheetZone)}.</b> ${soilStateText(latest(sheetZone.id))}</div>
-          ${(()=>{const ph=zonePhotos[sheetZone.id]||[];if(!ph.length)return html`<div class="zp-empty">📷 Carica la prima immagine di questa zona per ricevere il voto AI e seguirne l'evoluzione.</div>`;return html`<div class="zp-grid">${ph.slice(0,6).map((p,i)=>{const u=_photoSrc(p);const dt=p.date||p.dt,sc=p.score??p.aiAnalysis?.score,de=p.caption||p.note;return html`<div class="zp" key=${i} style=${'background-image:url('+u+')'}>${(dt||sc!=null||de)?html`<div class="zp-ov"><div class="zp-top"><span class="zp-dt">${dt?(''+dt).slice(0,10):''}</span>${sc!=null?html`<span class="zp-sc">${sc}</span>`:''}</div>${de?html`<div class="zp-de">${de}</div>`:''}</div>`:''}</div>`;})}</div>`;})()}
+          ${(()=>{const ph=zonePhotos[sheetZone.id]||[];if(!ph.length)return html`<div class="zp-empty">📷 Carica la prima immagine di questa zona per ricevere il voto AI e seguirne l'evoluzione.</div>`;return html`<div class="zp-grid">${ph.slice(0,6).map((p,i)=>{const u=_photoSrc(p);const dt=p.date||p.dt,sc=p.score??p.aiAnalysis?.score,de=p.caption||p.note;return html`<div class="zp" key=${i} style=${'background-image:url('+u+')'}>${(dt||sc!=null||de)?html`<div class="zp-ov"><div class="zp-top"><span class="zp-dt">${dt?dataIt(dt):''}</span>${sc!=null?html`<span class="zp-sc">${sc}</span>`:''}</div>${de?html`<div class="zp-de">${de}</div>`:''}</div>`:''}</div>`;})}</div>`;})()}
           ${(()=>{const n=daAnalizzare(sheetZone.id);return n?html`<button class="sh-save" style="margin-top:12px" disabled=${anBusy} onClick=${()=>analizzaZona(sheetZone.id)}>${anBusy?'Analisi in corso…':'Analizza '+(n===1?'la foto':n+' foto')+' con l\u2019AI'}</button>`:'';})()}
+          <button class=${daAnalizzare(sheetZone.id)?'dt-goto dt-ghost':'sh-save'} style="margin-top:10px" onClick=${()=>{const z=sheetZone.id;setSheetZone(null);setFotoZona(z);}}>Aggiungi una foto di questa zona</button>
         </div>
       </div>
     </div></${ModalPortal}>`:''}
@@ -6584,8 +6596,8 @@ function DottorVerdeChat({prof,wx,onClose}){
       try{const all=S.get('dss_zone_photos',{})||{};const list=all[zid]||[];const i=list.findIndex(x=>x.id===photo.id);if(i>=0){list[i]={...list[i],aiAnalysis:analysis};all[zid]=list;S.set('dss_zone_photos',all);try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}}}catch(e){}
       const sc=analysis&&(analysis.score!=null?analysis.score:(analysis.voto!=null?analysis.voto:null));
       const sum=analysis&&(analysis.summary||analysis.descrizione||analysis.text||'');
-      setMsgs(m=>[...m,{role:'bot',text:(sc!=null?('Voto manto: '+sc+'/10. '):'')+(sum||'Analisi completata: la trovi in "Il mio prato" sotto la zona, con lo storico foto.')}]);
-    }catch(e){setMsgs(m=>[...m,{role:'bot',text:'Foto salvata in "Il mio prato". L\'analisi AI non è riuscita adesso ('+((e&&e.message)||'offline')+'); verrà completata in automatico appena possibile.'}]);}
+      setMsgs(m=>[...m,{role:'bot',text:(sc!=null?('Voto della zona: '+Math.round(sc)+'/100. '):'')+(sum||'Analisi completata: la trovi in "Il mio prato" sotto la zona, con lo storico foto.')}]);
+    }catch(e){setMsgs(m=>[...m,{role:'bot',text:'Foto salvata in "Il mio prato". L\'analisi AI non è riuscita adesso ('+((e&&e.message)||'offline')+'). Puoi rifarla da "Il mio prato", aprendo la zona.'}]);}
     setBusy(false);
   };
   const addPlanProp=()=>{
@@ -7810,19 +7822,21 @@ function MisuraSuoloSheet({prof,onClose,setPg}){
 /* ===== fine Form Misura suolo ===== */
 
 /* ===== LAWNLY RE-SKIN — Form Foto zona (sh-photo) ===== */
-function FotoZonaSheet({prof,onClose,setPg}){
+function FotoZonaSheet({prof,onClose,setPg,zona0}){
   const zones=(prof&&prof.zones&&prof.zones.length)?prof.zones:[{id:'A',name:'Zona A'}];
-  const [zona,setZona]=useState(zones[0].id||'A');
+  const [zona,setZona]=useState(zona0||zones[0].id||'A');
   const [file,setFile]=useState(null);
   const [preview,setPreview]=useState(null);
   const [ai,setAi]=useState(true);
   const [busy,setBusy]=useState(false);
   const [saved,setSaved]=useState(false);
+  const [analizzata,setAnalizzata]=useState(false);
   const zName=(zid)=>{const z=zones.find(x=>x.id===zid);return z?(z.name||('Zona '+z.id)):('Zona '+zid);};
   const onPick=(e)=>{const f=e.target.files&&e.target.files[0];if(!f)return;setFile(f);const r=new FileReader();r.onload=()=>setPreview(r.result);r.readAsDataURL(f);};
   const save=async()=>{
     if(!file)return;setBusy(true);
-    try{await appendZonePhotoFile(zona,file,{analyze:ai});}catch(e){showGlobalToast(e.message,'error',6000);setBusy(false);return;}
+    let res;try{res=await appendZonePhotoFile(zona,file,{analyze:ai});}catch(e){showGlobalToast(e.message,'error',6000);setBusy(false);return;}
+    setAnalizzata(ai&&!res?.savedOnly);
     try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
     setBusy(false);setSaved(true);setTimeout(()=>onClose&&onClose(),900);
   };
@@ -7832,7 +7846,7 @@ function FotoZonaSheet({prof,onClose,setPg}){
     <div class="sheet on"><div class="sh-handle"></div>
       <div class="sh-head"><div class="sh-title">Foto del prato</div><div class="sh-x" onClick=${onClose}>${closeX}</div></div>
       <div class="sh-body">
-        ${saved?html`<div style="text-align:center;padding:30px 0;"><div style="font-size:40px;color:var(--green);">✓</div><div style="font-size:15px;font-weight:800;margin-top:8px;">Foto salvata${ai?' e analizzata':''}</div></div>`:html`<div>
+        ${saved?html`<div style="text-align:center;padding:30px 0;"><div style="font-size:40px;color:var(--green);">✓</div><div style="font-size:15px;font-weight:800;margin-top:8px;">Foto salvata${analizzata?' e analizzata':''}</div></div>`:html`<div>
         <div class="field"><label class="flab">Zona</label><div class="fchips">${zones.map(z=>html`<span key=${z.id} class=${'fchip'+(zona===z.id?' on':'')} onClick=${()=>setZona(z.id)}>${zName(z.id)}</span>`)}</div></div>
         <div class="field"><label class="flab">Immagine</label>
           <label class="drop" style=${preview?'background-image:url('+preview+');background-size:cover;background-position:center;min-height:160px;color:#fff;':''}>
@@ -9944,9 +9958,10 @@ async function appendZonePhotoFile(zoneId,file,opts){
   let analysis=null;
   if(opts&&opts.analyze===false)return {savedOnly:true};
   try{analysis=await runLawnZonePhotoAI(b64,mediaType,zoneCtx);}catch(e){
+    // La foto e' gia' salvata: niente throw, altrimenti la finestra resta aperta e un secondo tocco la duplica.
     const errInfo=getAiErrorMessage(e);
-    showGlobalToast(`${errInfo.title}: ${errInfo.detail} — la foto e' salvata, l'analisi si puo' rifare`,errInfo.type==='budget'||errInfo.type==='rate_limit'?'warning':'error',8000);
-    throw new Error('Analisi AI: '+e.message);
+    showGlobalToast(`${errInfo.title}. La foto è salvata: puoi rifare l’analisi da «Il mio prato».`,errInfo.type==='budget'||errInfo.type==='rate_limit'?'warning':'error',8000);
+    return {savedOnly:true,analysisFailed:true};
   }
   entry.aiAnalysis=analysis;
   {const cur=S.get('dss_zone_photos',{})||{};
