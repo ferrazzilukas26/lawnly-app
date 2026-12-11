@@ -141,6 +141,9 @@ export async function ensureInviteTable() {
     code text primary key, note text not null default '', created_at timestamptz not null default now(),
     used_at timestamptz, used_by text
   )`;
+  await sql`alter table lawnly_invites add column if not exists created_by text`;
+  // Account che possono generare inviti dall'app (Lukas, Luca, Elia): si aggiungono via SQL, niente email nel codice.
+  await sql`create table if not exists lawnly_admins (user_id text primary key)`;
   _invitesReady = true;
 }
 export const normInvite = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);

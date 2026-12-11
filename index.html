@@ -4578,6 +4578,49 @@ function DvMemoryCard(){
     ${err?html`<div class="k" style="color:var(--amber);margin-top:6px">${err}</div>`:''}
   </div>`;
 }
+/* Profilo, solo per gli account admin (Lukas, Luca, Elia): codici invito a uso singolo con il messaggio da mandare. */
+const LAWNLY_SITE='https://lawnly-app.vercel.app';
+const lwInviteLink=c=>LAWNLY_SITE+'/?invito='+c;
+const lwInviteFmt=c=>c.slice(0,4)+'-'+c.slice(4);
+const lwInviteMsg=c=>'Ciao! Ti invitiamo a provare Lawnly, l\'app per curare il prato.\n\nApri questo link dal telefono o dal computer e registrati:\n'+lwInviteLink(c)+'\n\nIl tuo codice invito è '+lwInviteFmt(c)+' (vale una volta sola, nel link è già inserito).\nSu Android puoi installare anche l\'app: scarica il file APK dal gruppo, aprilo e in «Registrati» inserisci lo stesso codice.';
+async function lwAdminApi(method,body,qs=''){
+  const r=await fetch((window.LAWNLY_API_BASE||'')+'/api/admin'+qs,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+(_lwToken()||'')},body:body?JSON.stringify(body):undefined});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('Errore '+r.status));return d;
+}
+async function lwShare(text){
+  try{if(navigator.share){await navigator.share({text});return 'Condiviso';}}catch(e){if(e.name==='AbortError')return '';}
+  try{await navigator.clipboard.writeText(text);return 'Copiato';}catch(e){window.prompt('Copia il messaggio:',text);return '';}
+}
+function InviteCard(){
+  const [admin,setAdmin]=useState(false);const [list,setList]=useState([]);const [fresh,setFresh]=useState([]);
+  const [note,setNote]=useState('');const [busy,setBusy]=useState(false);const [msg,setMsg]=useState('');
+  const load=()=>lwAdminApi('GET').then(d=>setList(d.invites||[])).catch(e=>setMsg(e.message));
+  useEffect(()=>{lwAdminApi('GET',null,'?what=me').then(d=>{if(d.admin){setAdmin(true);load();}}).catch(()=>{});},[]);
+  if(!admin)return null;
+  const gen=async n=>{setBusy(true);setMsg('');try{const d=await lwAdminApi('POST',{action:'invite',n,note:note.trim()});setFresh(d.codes||[]);setNote('');await load();}catch(e){setMsg(e.message);}setBusy(false);};
+  const share=async text=>{const r=await lwShare(text);if(r)setMsg(r);};
+  const free=list.filter(i=>!i.used_at),used=list.filter(i=>i.used_at);
+  const row='display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line, rgba(0,0,0,.08));font-size:13px;';
+  const btn='padding:6px 10px;font-size:12px;';
+  return html`<div class="card fade">
+    <div class="c-eye">✉️ Inviti tester</div>
+    <div class="k" style="margin-bottom:8px">Ogni codice vale per una sola registrazione. Il messaggio contiene il link con il codice già inserito.</div>
+    <input class="finput" placeholder="Per chi è (facoltativo), es. Mario" value=${note} onInput=${e=>setNote(e.target.value)} style="margin-bottom:8px"/>
+    <div style="display:flex;gap:8px">
+      <button class="pf-edit" style="flex:1;justify-content:center" disabled=${busy} onClick=${()=>gen(1)}>1 codice</button>
+      <button class="pf-edit" style="flex:1;justify-content:center" disabled=${busy} onClick=${()=>gen(10)}>10 codici</button>
+    </div>
+    ${fresh.length?html`<div style="margin-top:10px;padding:10px;border-radius:12px;background:var(--chip, rgba(0,0,0,.04))">
+      <div style="font-size:13px;font-weight:700;margin-bottom:6px">${fresh.length===1?'Nuovo codice':'Nuovi codici'}</div>
+      ${fresh.map(c=>html`<div key=${c} style=${row}><b style="font-family:ui-monospace,Menlo,monospace;letter-spacing:.06em;flex:1">${lwInviteFmt(c)}</b><button class="pf-edit" style=${btn} onClick=${()=>share(lwInviteMsg(c))}>Invia</button></div>`)}
+      ${fresh.length>1?html`<button class="pf-edit" style="justify-content:center;width:100%;margin-top:8px" onClick=${()=>share(fresh.map((c,i)=>'Tester '+(i+1)+'\n'+lwInviteMsg(c)).join('\n\n———\n\n'))}>Copia tutti i messaggi</button>`:''}
+    </div>`:''}
+    ${msg?html`<div class="k" style="margin-top:8px">${msg}</div>`:''}
+    <div style="font-size:12px;font-weight:700;margin-top:12px;color:var(--t3)">Liberi (${free.length}) · Usati (${used.length})</div>
+    ${free.slice(0,20).map(i=>html`<div key=${i.code} style=${row}><b style="font-family:ui-monospace,Menlo,monospace;letter-spacing:.06em">${lwInviteFmt(i.code)}</b><span style="flex:1;color:var(--t3);font-size:12px">${i.note||''}</span><button class="pf-edit" style=${btn} onClick=${()=>share(lwInviteMsg(i.code))}>Invia</button></div>`)}
+    ${used.slice(0,20).map(i=>html`<div key=${i.code} style=${row}><span style="font-family:ui-monospace,Menlo,monospace;color:var(--t3)">${lwInviteFmt(i.code)}</span><span style="flex:1;font-size:12px">${i.email||'account eliminato'}</span><span style="font-size:11px;color:var(--t3)">${new Date(i.used_at).toLocaleDateString('it-IT')}</span></div>`)}
+  </div>`;
+}
 async function aiChat(messages,sys,useHaiku=true,timeoutMs=60000){
   if(!supa)throw new Error('Database non configurato');
   const{data:{session}}=await supa.auth.getSession();
@@ -5368,11 +5411,12 @@ const Spin=({green})=>html`<span class=${green?'spinner spinner-g':'spinner'}></
    AUTH — Login / Registrazione / Logout
 ═══════════════════════════════════════════════════════ */
 function AuthScreen({onAuth}){
-  const [mode,setMode]=useState('login');
+  const _invQ=(()=>{try{return new URLSearchParams(location.search).get('invito')||'';}catch(e){return '';}})();
+  const [mode,setMode]=useState(_invQ?'register':'login');
   const [email,setEmail]=useState('');const [pass,setPass]=useState('');const [pass2,setPass2]=useState('');
   const [loading,setLoading]=useState(false);const [err,setErr]=useState('');const [info,setInfo]=useState('');
   const [showPass,setShowPass]=useState(false);const [showPass2,setShowPass2]=useState(false);
-  const [code,setCode]=useState('');const [terms,setTerms]=useState(false);const [invite,setInvite]=useState('');
+  const [code,setCode]=useState('');const [terms,setTerms]=useState(false);const [invite,setInvite]=useState(_invQ.toUpperCase());
 
   const submit=async()=>{
     if(mode==='reset'){
@@ -7698,6 +7742,7 @@ function Profilo2({prof,wx,setPg,setProf,onResetGarden,onLogout,onDeleteAccount}
       <div class="lw-guide-chips">${LAWNLY_TOUR.map(sx=>html`<span key=${sx.id} role="button" class="fchip" onClick=${()=>lawnlyStartTour(sx.id)}>${sx.label}</span>`)}</div>
     </div>
     <${DvMemoryCard}/>
+    <${InviteCard}/>
     <${ReminderSettings}/>
     <div class="card fade">
       <div class="c-eye"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 1 3 3v1a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z"/><path d="M4 22a8 8 0 0 1 16 0"/></svg> Account e dati</div>

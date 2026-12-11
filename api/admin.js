@@ -1,7 +1,8 @@
-// Pagina admin (admin.html): codici invito e costi dell'AI. Solo con BOARD_ADMIN_KEY (header x-board-key).
+// Codici invito e costi dell'AI. Due modi di entrare: la chiave admin della bacheca (admin.html, header x-board-key)
+// oppure il proprio account se è in lawnly_admins (card «Inviti tester» nel Profilo dell'app).
 // Gli utenti dell'app non vedono nulla di questo: nessuna API utente restituisce costi o codici.
 import crypto from 'crypto';
-import { cors, sql, readBody, boardRole, ensureInviteTable, normInvite, USD_PER_EUR } from './_db.js';
+import { cors, sql, readBody, boardRole, authUser, ensureInviteTable, normInvite, USD_PER_EUR } from './_db.js';
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // niente 0/O, 1/I/L: si dettano a voce senza errori
 const newCode = () => Array.from({ length: 8 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('');
@@ -9,9 +10,16 @@ const eur = (usd) => Math.round(Number(usd || 0) / USD_PER_EUR * 10000) / 10000;
 
 export default async function handler(req, res) {
   if (cors(req, res)) return;
-  if (boardRole(req) !== 'admin') return res.status(401).json({ error: 'chiave admin mancante o non valida' });
   try {
     await ensureInviteTable();
+    let who = boardRole(req) === 'admin' ? 'chiave admin' : null;
+    if (!who) {
+      const u = await authUser(req);
+      if (u?.uid && (await sql`select 1 from lawnly_admins where user_id = ${String(u.uid)}`).length) who = String(u.uid);
+    }
+    // L'app chiede «sono admin?» per mostrare la card: per tutti gli altri risposta negativa, nessun dato.
+    if (req.method === 'GET' && req.query?.what === 'me') return res.status(200).json({ admin: !!who });
+    if (!who) return res.status(401).json({ error: 'chiave admin mancante o non valida' });
     if (req.method === 'GET' && req.query?.what === 'costs') {
       const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 365);
       let byDay = [], byKind = [], byUser = [];
@@ -36,8 +44,9 @@ export default async function handler(req, res) {
       });
     }
     if (req.method === 'GET') {
-      const rows = await sql`select i.code, i.note, i.created_at, i.used_at, u.email
-        from lawnly_invites i left join users u on u.id::text = i.used_by order by i.created_at desc limit 300`;
+      const rows = await sql`select i.code, i.note, i.created_at, i.used_at, u.email, coalesce(c.email, i.created_by) as created_by
+        from lawnly_invites i left join users u on u.id::text = i.used_by left join users c on c.id::text = i.created_by
+        order by i.created_at desc limit 300`;
       return res.status(200).json({ invites: rows });
     }
     if (req.method === 'POST') {
@@ -46,7 +55,7 @@ export default async function handler(req, res) {
         const n = Math.min(Math.max(Number(body.n) || 1, 1), 20);
         const note = String(body.note || '').trim().slice(0, 120);
         const codes = Array.from({ length: n }, newCode);
-        for (const code of codes) await sql`insert into lawnly_invites (code, note) values (${code}, ${note})`;
+        for (const code of codes) await sql`insert into lawnly_invites (code, note, created_by) values (${code}, ${note}, ${who})`;
         return res.status(200).json({ codes });
       }
       if (body.action === 'revoke') {
