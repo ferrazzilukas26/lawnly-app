@@ -81,9 +81,13 @@ function mergeArray(serverArr, clientArr, tombs, key) {
     const k = String(x.id);
     const ex = byId.get(k);
     if (!ex) { byId.set(k, x); continue; }
-    // stesso id su entrambi: vince lo stato terminale, poi la recency, altrimenti il client
+    // stesso id su entrambi: vince la modifica piu' recente (l'app marca updatedAt su ogni record
+    // cambiato, cosi' anche un «annulla fatto» vince sul «fatto» vecchio); a parita', lo stato
+    // terminale, poi il client
     let winner;
-    if (stateRank(x) !== stateRank(ex)) winner = stateRank(x) > stateRank(ex) ? x : ex;
+    const rx = Date.parse(x.updatedAt || '') || 0, re = Date.parse(ex.updatedAt || '') || 0;
+    if (rx && re && rx !== re) winner = rx > re ? x : ex;
+    else if (stateRank(x) !== stateRank(ex)) winner = stateRank(x) > stateRank(ex) ? x : ex;
     else winner = recencyOf(x) >= recencyOf(ex) ? x : ex;
     byId.set(k, winner);
   }
@@ -107,7 +111,16 @@ function mergeState(server, client) {
     if (Array.isArray(cv) || Array.isArray(svv)) {
       out[k] = mergeArray(svv, cv, tombs, k);
     } else if (cv && svv && typeof cv === 'object' && typeof svv === 'object') {
-      out[k] = { ...svv, ...cv }; // mappe (foto, meta, help flags, profile): client vince per chiave
+      // mappe (foto per zona, profilo...): client vince per chiave, ma le liste di record con id
+      // dentro la mappa si fondono per record: due telefoni che aggiungono foto alla stessa zona
+      // non si cancellano a vicenda. Lapidi con chiave «mappa.sottochiave».
+      const m = { ...svv, ...cv };
+      const ids = x => Array.isArray(x) && x.every(y => y && typeof y === 'object' && y.id != null);
+      for (const sub of Object.keys(m)) {
+        const a = svv[sub], b = cv[sub];
+        if (ids(a) && ids(b)) m[sub] = mergeArray(a, b, tombs, k + '.' + sub);
+      }
+      out[k] = m;
     } else {
       out[k] = cv; // scalare / nuova chiave
     }

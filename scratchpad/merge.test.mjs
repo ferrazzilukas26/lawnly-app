@@ -35,4 +35,14 @@ ok(m4.dss_warehouse_v2.length===1,'lapide applicata alla chiave sbagliata');
 // lapidi vecchie (oltre 90 giorni) si potano
 const vecchie=mergeTombs([{k:'x',id:'1',ts:ora-100*864e5}],[]);
 ok(vecchie.length===0,'le lapidi scadute restano');
+// due telefoni aggiungono foto alla stessa zona: restano entrambe; una cancellata con lapide sparisce
+const f=mergeState({dss_zone_photos:{A:[{id:'p1'},{id:'p2'}]}},
+  {dss_zone_photos:{A:[{id:'p1'},{id:'p3'}]},dss_tombstones:[{k:'dss_zone_photos.A',id:'p2',ts:ora}]});
+ok(f.dss_zone_photos.A.map(x=>x.id).join()==='p1,p3','foto per zona: '+JSON.stringify(f.dss_zone_photos.A));
+const f2=mergeState({dss_zone_photos:{A:[{id:'p1'},{id:'p2'}]}},{dss_zone_photos:{A:[{id:'p1'},{id:'p3'}]}});
+ok(f2.dss_zone_photos.A.length===3,'senza lapide le foto dei due telefoni si sommano');
+// «annulla fatto» piu' recente vince sul «fatto» vecchio
+const u2=mergeState({dss_calendar_events:[{id:'o',status:'completato',updatedAt:new Date(ora-60000).toISOString()}]},
+  {dss_calendar_events:[{id:'o',status:'programmato',updatedAt:new Date(ora).toISOString()}]});
+ok(u2.dss_calendar_events[0].status==='programmato','annulla fatto perso');
 console.log('OK: lapidi — cancellazione rispettata, unione preservata, chiavi separate, potatura');

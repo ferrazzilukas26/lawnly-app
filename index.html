@@ -1692,12 +1692,20 @@ let syncTimer = null;
 let _lwPending = null;        // ultimo { userId, data } da pushare
 let _lwLastSyncedAt = null;   // updatedAt (ISO) confermato dal server — per capire se il server è più recente
 let _lwDirty = false;         // modifiche locali NON ancora confermate sul server
-function _lwApplyMergedState(data){
+function _lwApplyMergedState(data,sentRaw){
   // Il server ha FUSO lo stato di un altro device col nostro → adotta il blob riconciliato.
+  // Una chiave modificata qui mentre la PUT era in volo NON si sovrascrive (si perdeva l'ultima
+  // modifica): resta la locale e riparte un sync, che la fonde lato server.
+  // Scrittura diretta, non S.set: S.set marcherebbe come «appena modificati» i record del server.
   try{
-    Object.entries(data||{}).forEach(([k,v])=>{ if(k==='profile')S.set('dss_profile',v); else S.set(k,v); });
+    let again=false;
+    Object.entries(data||{}).forEach(([k,v])=>{ const key=k==='profile'?'dss_profile':k;
+      if(sentRaw&&key in sentRaw&&localStorage.getItem(key)!==sentRaw[key]){again=true;return;}
+      try{localStorage.setItem(key,JSON.stringify(v));}catch(e){} });
+    if(again)try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
     console.log('[sync] merge server applicato (modifiche concorrenti da altro device) → reload per riallineare UI');
-    if(typeof window!=='undefined') setTimeout(()=>{ try{ location.reload(); }catch(e){} },400);
+    // con modifiche locali in coda niente reload: lo fa il prossimo merge, dopo averle salvate
+    if(!again&&typeof window!=='undefined') setTimeout(()=>{ try{ location.reload(); }catch(e){} },400);
   }catch(e){ console.warn('[sync] applyMerged',e); }
 }
 async function _lwPutState(userId, data, opts){
@@ -1708,6 +1716,7 @@ async function _lwPutState(userId, data, opts){
   if(userId && (!_ses || String(_ses.user?.id) !== String(userId))){
     throw new Error('sessione cambiata: salvataggio annullato');
   }
+  const sentRaw={};for(const k of Object.keys(data||{})){const key=k==='profile'?'dss_profile':k;try{sentRaw[key]=localStorage.getItem(key);}catch(e){}}
   data={...data,dss_zone_photos:await prepareZonePhotos(data?.dss_zone_photos||{},{tolerant:true})};
   if(_ses?.access_token!==_lwToken())throw new Error('sessione cambiata: salvataggio annullato');
   const r = await fetch((window.LAWNLY_API_BASE||'')+'/api/state', {
@@ -1721,7 +1730,7 @@ async function _lwPutState(userId, data, opts){
     const j=await r.json();
     if(j&&j.updatedAt) _lwLastSyncedAt=j.updatedAt;
     // se il server ha riconciliato (G3) e non stiamo chiudendo la pagina (keepalive), adotta il merge
-    if(j&&j.merged&&j.data&&!(opts&&opts.keepalive)) _lwApplyMergedState(j.data);
+    if(j&&j.merged&&j.data&&!(opts&&opts.keepalive)) _lwApplyMergedState(j.data,sentRaw);
   }catch(e){}
   return true;
 }
@@ -1914,21 +1923,37 @@ function _idsOf(v){
   for(const x of v){ if(!x||typeof x!=='object'||x.id==null)return null; out.push(String(x.id)); }
   return out;
 }
+// Per ogni lista di record con id (anche dentro una mappa: foto per zona, zone del profilo):
+// lapide per gli id spariti e updatedAt sui record cambiati, cosi' il server fonde due device
+// per record e la modifica piu' recente vince (anche un «annulla fatto»).
+function _trackList(k,prevV,nextV,gone){
+  const prev=_idsOf(prevV), next=_idsOf(nextV);
+  if(!prev||!next)return nextV;
+  const now=new Set(next);prev.filter(id=>!now.has(id)).forEach(id=>gone.push({k,id}));
+  const old=new Map(prevV.map(x=>[String(x.id),x])), ts=new Date().toISOString();
+  const body=x=>{const {updatedAt,...r}=x;return JSON.stringify(r);};
+  return nextV.map(x=>{const o=old.get(String(x.id));return (!o||body(o)!==body(x))?{...x,updatedAt:ts}:x;});
+}
 const S={
   get:(k,d=null)=>{try{const v=localStorage.getItem(k);return v!=null?JSON.parse(v):d}catch{return d}},
   set:(k,v)=>{
     try{
       if(k!==_TOMB_KEY){
-        const prev=_idsOf(S.get(k,null)), next=_idsOf(v);
-        if(prev&&next&&prev.length){
-          const now=new Set(next);
-          const gone=prev.filter(id=>!now.has(id));
-          if(gone.length){
-            const cut=Date.now()-_TOMB_DAYS*864e5;
-            const keep=(S.get(_TOMB_KEY,[])||[]).filter(t=>t&&t.ts>cut&&!(t.k===k&&gone.includes(String(t.id))));
-            const next2=[...keep,...gone.map(id=>({k,id:String(id),ts:Date.now()}))].slice(-_TOMB_MAX);
-            try{localStorage.setItem(_TOMB_KEY,JSON.stringify(next2));}catch{}
+        const prevV=S.get(k,null), gone=[];
+        if(Array.isArray(v))v=_trackList(k,Array.isArray(prevV)?prevV:null,v,gone);
+        else if(v&&typeof v==='object'&&prevV&&typeof prevV==='object'&&!Array.isArray(prevV)){
+          const out={...v};
+          for(const sub of new Set([...Object.keys(prevV),...Object.keys(v)])){
+            if(Array.isArray(prevV[sub])&&(Array.isArray(v[sub])||v[sub]===undefined))
+              {const r=_trackList(k+'.'+sub,prevV[sub],v[sub]||[],gone);if(v[sub]!==undefined)out[sub]=r;}
           }
+          v=out;
+        }
+        if(gone.length){
+          const cut=Date.now()-_TOMB_DAYS*864e5, ids=new Set(gone.map(g=>g.k+'|'+g.id));
+          const keep=(S.get(_TOMB_KEY,[])||[]).filter(t=>t&&t.ts>cut&&!ids.has(t.k+'|'+String(t.id)));
+          const next2=[...keep,...gone.map(g=>({k:g.k,id:String(g.id),ts:Date.now()}))].slice(-_TOMB_MAX);
+          try{localStorage.setItem(_TOMB_KEY,JSON.stringify(next2));}catch{}
         }
       }
     }catch{}
@@ -4930,7 +4955,7 @@ function validateAndConfirmOp(newEv,onReject=message=>alert(message),interactive
     if(v.errors.length){onReject(v.errors.join('\n'));return false;}
     // Salvataggi di sistema (piano AI, segna fatta, rinvii): niente dialog, l'avviso resta sull'operazione.
     if(!interactive){if(v.warnings.length)newEv.agroWarnings=v.warnings;else delete newEv.agroWarnings;return true;}
-    if(v.warnings.length&&!confirm('⚠ Attenzione agronomica:\n\n'+v.warnings.join('\n\n')+'\n\nProcedere comunque?')){onReject('Operazione non confermata: '+v.warnings.join(' '));return false;}
+    if(v.warnings.length&&!confirm('⚠ Attenzione agronomica:\n\n'+v.warnings.join('\n\n')+'\n\nProcedere comunque?')){onReject('Operazione non confermata: '+v.warnings.join(' '),true);return false;}
     return true;
   }catch(e){onReject('Validazione non riuscita: '+e.message);return false;}
 }
@@ -4960,7 +4985,7 @@ function applyCalendarOperation(operation,{source='manual',remove=false,undo=fal
     if(!undo&&operation.status&&_LEGACY_STATUS_MAP[operation.status]!==OP_STATUS.ESEGUITA){input.done=false;input.completed=false;input.confirmed=false;}
     n=prepareCalendarOperation(input);
     let reason='';
-    if(!undo&&!validateAndConfirmOp(n,message=>{reason=message;onReject(message);},interactive))return{ok:false,reason};
+    if(!undo&&!validateAndConfirmOp(n,(message,cancelled)=>{reason=message;if(!cancelled)onReject(message);},interactive))return{ok:false,reason};
   }
   let products=whProducts(),stockChanged=false;
   const wasDone=previous&&opStatus(previous)===OP_STATUS.ESEGUITA;
@@ -10944,6 +10969,8 @@ function App(){
     // prima di uscire, chiudi il salvataggio in sospeso: il debounce di 1s bastava a perdere
     // l'ultima modifica di chi fa logout subito dopo aver toccato qualcosa
     try{ if(_lwPending&&_lwHasPendingLocal()){ clearTimeout(syncTimer); await _lwFlushPending(); } }catch(e){ console.warn('[logout] salvataggio finale non riuscito:',e.message); }
+    // Se il salvataggio non è passato (offline, server giù) uscire cancella le modifiche: prima si chiede.
+    if(_lwHasPendingLocal()&&!window.confirm('Alcune modifiche non sono ancora salvate sul cloud (serve connessione). Se esci adesso le perdi.\n\nUscire lo stesso?'))return;
     // Dopo il flush finale la coda va svuotata: quello che resta appartiene a chi sta uscendo,
     // e su un telefono condiviso finirebbe nell'account di chi entra dopo.
     try{ clearTimeout(syncTimer); _lwPending=null; _lwMarkDirty(false); }catch(e){}
