@@ -2115,29 +2115,6 @@ const GDD_MODEL={
   macroterme:{tbase:10,toptMax:30},
   custom:{tbase:5,toptMax:22}
 };
-const STAGES_MICRO=[
-  {max:100, stage:'dormiente',       desc:'Prato in dormienza invernale'},
-  {max:300, stage:'risveglio',       desc:'Risveglio vegetativo, radici attive'},
-  {max:800, stage:'crescita_attiva', desc:'Crescita attiva primaverile'},
-  {max:1500,stage:'maturita',        desc:'Prato maturo, crescita stabile'},
-  {max:2200,stage:'stress_estivo',   desc:'Stress estivo, crescita rallentata'},
-  {max:2800,stage:'ripresa_autunnale',desc:'Ripresa autunnale'},
-  {max:1e9, stage:'pre_dormienza',   desc:'Preparazione alla dormienza'},
-];
-const STAGES_MACRO=[
-  {max:200, stage:'dormiente',       desc:'Dormienza (prato giallo)'},
-  {max:500, stage:'transizione',     desc:'Uscita dormienza, primi germogli'},
-  {max:1200,stage:'crescita_attiva', desc:'Crescita vigorosa'},
-  {max:2500,stage:'maturita',        desc:'Apice vegetativo'},
-  {max:3200,stage:'rallentamento',   desc:'Rallentamento autunnale'},
-  {max:1e9, stage:'pre_dormienza',   desc:'Preparazione dormienza'},
-];
-function growthStage(grassType,gdd){
-  const table=grassType==='macroterme'?STAGES_MACRO:STAGES_MICRO;
-  const base=getDefaultGddBase(grassType);
-  const row=table.find(s=>gdd<s.max)||table[table.length-1];
-  return{stage:row.stage,desc:row.desc,base,grassType};
-}
 
 /* PATCH v7.4 — Climate compatibility check specie vs latitudine.
    Microterme (Festuca/Lolium/Poa) richiedono inverno freddo + estate non torrida → climi temperati lat 30-65°.
@@ -2199,7 +2176,7 @@ const STAGES_MICROTERME_P5F=[
   {max:400,  key:'accelerazione', label:'Accelerazione',     advice:'Crescita in accelerazione. Concimazione bilanciata NPK.'},
   {max:800,  key:'crescita',      label:'Crescita vigorosa', advice:'Periodo di massima crescita. Mantenimento NPK 12-6-6, sfalci regolari.'},
   {max:1200, key:'picco',         label:'Picco vegetativo',  advice:'Picco produttivo. Idratazione attenta, profilassi anti-stress.'},
-  {max:1700, key:'stress',        label:'Stress estivo',     advice:'Stress termo-idrico. Riduci concimazione, irrigazioni notturne.'},
+  {max:1700, key:'stress',        label:'Stress estivo',     advice:'Stress termo-idrico. Potassio e biostimolanti al posto dell\'azoto, taglio alto, irrigazioni profonde all\'alba (6-8).'},
   {max:2200, key:'recupero',      label:'Recupero',          advice:'Recupero post-estate. Concimazione di ripresa, risemine eventuali.'},
   {max:99999,key:'preparazione',  label:'Preparazione',      advice:'Preparazione invernale. Concimazione potassica, ultimo sfalcio.'}
 ];
@@ -2416,15 +2393,13 @@ function computeGrowthIndex(gddDay,stress){
   return gddDay*(1-stress.total);
 }
 
-function classifyPhase(gddNorm,stress){
-  // Nota: campo `n` aggiunto come alias di `name` per retrocompatibilità
-  // con callers legacy che leggono `.n` dalle fasi GDD_PH.
-  if(stress.heat>0.7) return{id:'stress_estivo',name:'Stress estivo',n:'Stress estivo',e:'🔥'};
-  if(stress.cold>0.7) return{id:'dormienza',name:'Dormienza',n:'Dormienza',e:'❄️'};
-  if(gddNorm<0.2)     return{id:'ripresa',name:'Ripresa',n:'Ripresa',e:'🌱'};
-  if(gddNorm<0.6)     return{id:'crescita_attiva',name:'Crescita attiva',n:'Crescita attiva',e:'🍀'};
-  if(gddNorm<0.9)     return{id:'maturita',name:'Maturità',n:'Maturità',e:'🌳'};
-  return{id:'riposo',name:'Riposo pre-dormienza',n:'Riposo pre-dormienza',e:'🍂'};
+function classifyPhase(gddCum,stress,prof){
+  // Stessa tabella della scheda GDD (computeGddState); lo stress di oggi ha la precedenza.
+  if(stress?.heat>0.7) return{id:'stress',name:'Stress estivo',n:'Stress estivo',e:'🔥'};
+  if(stress?.cold>0.7) return{id:'dormienza',name:'Dormienza',n:'Dormienza',e:'❄️'};
+  const st=computeGddState(prof||{},gddCum);
+  const e={dormienza:'❄️',risveglio:'🌱',accelerazione:'🌿',crescita:'🍀',picco:'🌳',stress:'🔥',recupero:'🍂',preparazione:'🍂'}[st.stage]||'🌱';
+  return{id:st.stage,name:st.stageLabel,n:st.stageLabel,e};
 }
 
 /* ── Indicatori climatici aggregati (Step 10.4) ────────────────────── */
@@ -2452,7 +2427,7 @@ function computeClimateIndicators(wx,prof,soilData){
   const gddDay=computeGddDay(tmx,tmn,grassType);
   const growth=computeGrowthIndex(gddDay,stress);
   const gddNorm=wx.gddNorm||0;
-  const phase=classifyPhase(gddNorm,stress);
+  const phase=classifyPhase(wx.gddTotal||0,stress,prof);
 
   // Piogge aggregate
   const f7=wx.forecast7||[];
@@ -2696,7 +2671,7 @@ async function loadWxCached(lat,lon,year,gddBase,tz,grassType,forceFresh){
     data.gddBaseline=baseline;
     data.stress=todayStress;
     data.growthIndex=growthIndex;
-    data.phase=classifyPhase(gddNorm,todayStress);
+    data.phase=classifyPhase(data.gddTotal||0,todayStress,{grassMixture:grassType});
   }catch(e){console.warn('[loadWxCached] new indicators skipped:',e);}
   try{S.set(key,{at:cacheAt,data});}catch{}
   logGddCfg(data);
@@ -4359,48 +4334,6 @@ function advanceSoilTheta(zoneId,zone,yesterdayMeteo,irrigations,soilType='loam'
 }
 
 /* ═════════════════════════════════════════════════════════════
-   TAGLIO — MOWING_RULES + getMowingRecommendation
-   ═════════════════════════════════════════════════════════════ */
-const MOWING_RULES={
-  microterme:{
-    dormienza:      {gddMin:0,   gddMax:100, heightCm:5.0,frequencyDays:14,note:'Prato in riposo, taglio alto e raro'},
-    accestimento:   {gddMin:100, gddMax:350, heightCm:4.5,frequencyDays:7, note:'Ripresa vegetativa, taglio alto'},
-    crescita_piena: {gddMin:350, gddMax:1000,heightCm:3.5,frequencyDays:4, note:'Crescita attiva, taglio frequente'},
-    stress_estivo:  {gddMin:1000,gddMax:1800,heightCm:5.5,frequencyDays:7, note:'Alza taglio per ridurre stress idrico'},
-    fine_stagione:  {gddMin:1800,gddMax:2500,heightCm:4.0,frequencyDays:10,note:'Taglio medio, meno frequente'}
-  },
-  macroterme:{
-    dormienza:      {gddMin:0,   gddMax:50,  heightCm:3.5,frequencyDays:21,note:'Dormienza, taglio sporadico'},
-    risveglio:      {gddMin:50,  gddMax:200, heightCm:3.0,frequencyDays:10,note:'Ripresa primaverile'},
-    crescita_piena: {gddMin:200, gddMax:1200,heightCm:2.5,frequencyDays:3, note:'Crescita attiva, taglio molto frequente'},
-    fine_stagione:  {gddMin:1200,gddMax:1800,heightCm:3.0,frequencyDays:7, note:'Preparazione dormienza'}
-  }
-};
-
-function getMowingRecommendation({grassType,gddCumulative,lastMowingDate}){
-  const rules=MOWING_RULES[grassType]||MOWING_RULES.microterme;
-  const gdd=parseFloat(gddCumulative)||0;
-  const entry=Object.entries(rules).find(([,r])=>gdd>=r.gddMin&&gdd<r.gddMax);
-  if(!entry)return null;
-  const [stage,rule]=entry;
-  const daysSinceLast=lastMowingDate
-    ?Math.floor((Date.now()-new Date(lastMowingDate).getTime())/86400000)
-    :999;
-  const urgency=daysSinceLast>=rule.frequencyDays?'now'
-    :daysSinceLast>=rule.frequencyDays-1?'soon'
-    :'wait';
-  return{
-    stage,
-    heightCm:rule.heightCm,
-    frequencyDays:rule.frequencyDays,
-    urgency,
-    daysSinceLast,
-    note:rule.note,
-    rule13:'Non tagliare più di 1/3 della lamina per volta (regola 1/3).'
-  };
-}
-
-/* ═════════════════════════════════════════════════════════════
    GLOBAL TOAST (floating, top-right, auto-dismiss)
    ═════════════════════════════════════════════════════════════ */
 function showGlobalToast(msg,severity='info',duration=6000){
@@ -5185,7 +5118,7 @@ REGOLE PIANO:
    - RISEMINA: solo autunno (settembre-ottobre) per microterme, o primavera (marzo-aprile) per macroterme. MAI in estate.
    - SCARIFICATURA: solo pre-stagione (marzo-aprile) o post-estate (settembre). MAI in estate o inverno.
    - ORDINE CON IL CONCIME (tassativo): ogni arieggiatura/carotatura/verticut/scarificatura va 1-2 settimane PRIMA della concimazione azotata di ripresa (primaverile e autunnale), MAI nelle 3 settimane dopo una concimazione: asporterebbe il concime appena dato. Nel campo notes scrivi quando serve (feltro > 1 cm, terreno compatto, ristagni).
-   Totale meccaniche: 2 arieggiature + 1 top dressing + risemina se necessaria (opzionale)
+   QUANDO SERVONO (regola E.1, tassativa): arieggiatura/scarificatura/verticut SOLO se le problematiche indicano feltro, muschio, compattazione, ristagni o prato rado; altrimenti NESSUNA lavorazione meccanica. Se servono: per microterme preferisci settembre (arieggiatura OPPURE scarificatura → top dressing + trasemina, umici 7 giorni prima); in primavera solo se necessario e con nota sul rischio infestanti. Per macroterme le lavorazioni vanno da metà maggio a luglio (le finestre sopra valgono per le microterme).
 
 FORMATO OUTPUT OBBLIGATORIO (SOLO JSON, NESSUN ALTRO TESTO):
 {
@@ -6270,7 +6203,7 @@ function GuideCard({prof,wx,onDismiss}){
 
   useEffect(()=>{
     const generate=async()=>{
-      const gdd=wx?.gddTotal||0,t=wx?.todayData||{},phase=classifyPhase(wx?.gddNorm||0,wx?.stress||{heat:0,cold:0,total:0});
+      const gdd=wx?.gddTotal||0,t=wx?.todayData||{},phase=classifyPhase(wx?.gddTotal||0,wx?.stress||{heat:0,cold:0,total:0},prof);
       const diag=S.get('dss_diagnosis_data',null);
       const yr=new Date().getFullYear(),moName=new Date().toLocaleString('it',{month:'long'});
       const prompt=`Il proprietario ha appena configurato il suo giardino nell'app e non sa da dove cominciare.
@@ -6781,7 +6714,7 @@ function Oggi({wx,prof,setPg}){
   const PHASES8=['Dor','Rip','Acc','Cre','Pic','Str','Rec','Pre'];
   // barre GDD settimanali — calcolate dallo storico temperature (reale)
   const gddBars=(()=>{try{const byW={};hist.forEach(d=>{const dt=new Date(d.date||d.dt);if(isNaN(dt))return;const tx=d.tmax??d.temp_max,tn=d.tmin??d.temp_min;let g=null;if(tx!=null&&tn!=null)g=Math.max(0,(tx+tn)/2-gddBase);else if(d.tmean!=null)g=Math.max(0,d.tmean-gddBase);if(g==null)return;const w=(typeof _isoWeek==='function')?_isoWeek(dt):Math.ceil(((dt-new Date(dt.getFullYear(),0,1))/86400000+1)/7);byW[w]=(byW[w]||0)+g;});const ks=Object.keys(byW).map(Number).sort((a,b)=>a-b).slice(-8);if(ks.length<2)return null;const mx=Math.max(...ks.map(k=>byW[k]))||1;return ks.map(k=>({w:'S'+k,h:Math.max(8,Math.round(byW[k]/mx*100))}));}catch(e){return null;}})();
-  const gddDesc=(()=>{const ph=phaseName||'crescita';let adv=gddNorm==null?'':(gddNorm<0.2?'Fase iniziale: favorisci radicazione.':gddNorm<0.45?'Crescita attiva: concimazioni bilanciate.':gddNorm<0.7?'Picco vegetativo: idratazione attenta e profilassi anti-stress.':gddNorm<0.9?'Maturazione: potassio per resistenza.':'Rallentamento verso la dormienza.');return 'I GDD (gradi-giorno) misurano l’energia termica accumulata sopra la base '+gddBase+'°C e guidano concimazioni, semine e tagli. '+adv;})();
+  const gddDesc='I GDD (gradi-giorno) misurano l’energia termica accumulata sopra la base '+gddBase+'°C e guidano concimazioni, semine e tagli. '+(_gddState?.stageAdvice||'');
   const opWater=nextOp&&(nextOp.water||(/liquid|biostim|fung|ml/i.test((nextOp.category||nextOp.name||''))?'5 L / 100 m²':null));
   const opTot=(()=>{if(!nextOp||!nextOp.dose||!(prof&&prof.totalArea))return null;const m=(''+nextOp.dose).match(/([\d.,]+)\s*ml\s*\/\s*100/);if(m){const per=parseFloat(m[1].replace(',','.'));return '~'+Math.round(per*(prof.totalArea/100))+' ml';}return null;})();
   const opDose=nextOp&&(nextOp.dose||(nextOp.doseGm2>0?(nextOp.doseGm2+' g/m²'):null));
@@ -7107,13 +7040,13 @@ function _opCat(c){c=(c||'').toLowerCase();
   return{cls:'ic-g',i:_ICO.concime};
 }
 const GUIDE=[
- {t:'Taglio regolare',id:'taglio',g:'GDD 50 – 800+',ic:'taglio',d:'Mantieni l’altezza ottimale rispettando la regola del terzo: non rimuovere mai più di 1/3 della lunghezza in un solo taglio. Taglia a prato asciutto, con lame affilate.'},
- {t:'Arieggiatura (scarificatura)',id:'arieggiatura',g:'GDD 150-300 (prim.) o 800+ (aut.)',ic:'tine',d:'Rimuove feltro e muschio superficiale con lame verticali leggere, migliorando l’ossigenazione del cotico erboso.'},
- {t:'Top dressing (sabbiatura)',id:'topdressing',g:'GDD 200-400',ic:'sand',d:'Distribuisci un sottile strato di sabbia silicea per livellare la superficie, migliorare il drenaggio e stimolare l’accestimento.'},
- {t:'Verticuttatura',id:'verticut',g:'GDD 300-500 (fine primavera)',ic:'tine',d:'Incisione verticale più profonda per eliminare feltro spesso e stimolare l’emissione di nuovi germogli.'},
- {t:'Foratura superficiale (punteruoli)',id:'foratura',g:'GDD 400-700 (estate)',ic:'tine',d:'Piccoli fori che alleggeriscono la compattazione estiva e favoriscono l’ingresso di acqua e aria alle radici.'},
- {t:'Carotatura profonda (hollow tine)',id:'carotatura',g:'GDD 800+ · inizio autunno',ic:'tine',d:'Estrazione di carotine di terreno per decompattare in profondità: l’intervento meccanico più rigenerante per il prato.'},
- {t:'Risemina (overseeding)',id:'risemina',g:'GDD 150-300 / 800+ · T suolo 12-18°C',ic:'semina',d:'Semina su prato esistente per infoltire e rinnovare il manto, con temperatura del suolo tra 12 e 18°C.'}
+ {t:'Taglio regolare',id:'taglio',g:'Da GDD 50 · 4-5 cm in primavera, 5,5-7 cm d’estate',ic:'taglio',d:'Mantieni l’altezza ottimale rispettando la regola del terzo: non rimuovere mai più di 1/3 della lunghezza in un solo taglio. Taglia a prato asciutto, con lame affilate.'},
+ {t:'Arieggiatura (scarificatura)',id:'arieggiatura',g:'Solo con feltro > 1 cm · meglio settembre (Recupero, GDD 1700-2200)',ic:'tine',d:'Rimuove feltro e muschio superficiale con lame verticali leggere, migliorando l’ossigenazione del cotico erboso.'},
+ {t:'Top dressing (sabbiatura)',id:'topdressing',g:'Subito dopo l’arieggiatura · settembre',ic:'sand',d:'Distribuisci un sottile strato di sabbia silicea per livellare la superficie, migliorare il drenaggio e stimolare l’accestimento.'},
+ {t:'Verticuttatura',id:'verticut',g:'Solo con feltro spesso · settembre o Accelerazione (GDD 200-400)',ic:'tine',d:'Incisione verticale più profonda per eliminare feltro spesso e stimolare l’emissione di nuovi germogli.'},
+ {t:'Foratura superficiale (punteruoli)',id:'foratura',g:'Terreno compatto · Accelerazione o Recupero, mai d’estate',ic:'tine',d:'Piccoli fori che alleggeriscono la compattazione estiva e favoriscono l’ingresso di acqua e aria alle radici.'},
+ {t:'Carotatura profonda (hollow tine)',id:'carotatura',g:'Inizio autunno · Recupero (GDD 1700-2200)',ic:'tine',d:'Estrazione di carotine di terreno per decompattare in profondità: l’intervento meccanico più rigenerante per il prato.'},
+ {t:'Risemina (overseeding)',id:'risemina',g:'Settembre · Recupero (GDD 1700-2200) · T suolo 12-18°C',ic:'semina',d:'Semina su prato esistente per infoltire e rinnovare il manto, con temperatura del suolo tra 12 e 18°C.'}
 ];
 function Piano({prof,wx,setPg}){
   const [chat,setChat]=useState(false);
@@ -9061,7 +8994,7 @@ function NewOperationModal({isOpen,initialOp,zones,warehouse,catalog,onSave,onCl
 ═══════════════════════════════════════════════════════ */
 const GUIDE_SVG_STEPS={
   taglio:[
-    {caption:'Regola altezza: 3-5 cm (microterme)', svg:`<svg viewBox="0 0 220 130" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto">
+    {caption:'Altezza: 4-5 cm in primavera, 5,5-7 cm d’estate (microterme)', svg:`<svg viewBox="0 0 220 130" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto">
   <rect width="220" height="130" rx="8" fill="#eef7ee"/>
   <!-- soil -->
   <rect x="0" y="90" width="220" height="40" rx="0 0 8 8" fill="#7a5040"/>

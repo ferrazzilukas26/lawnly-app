@@ -22,13 +22,14 @@ export const KNOWLEDGE = `
 - Altre regole automatiche: vento sopra 30 km/h = niente prodotti liquidi a spruzzo; più di 40 mm di pioggia attesi nei 7 giorni = aspettare con i granulari.
 - Umidità del suolo: è una STIMA del bilancio idrico (modello FAO-56 a due strati, meteo + evapotraspirazione + irrigazioni registrate). La percentuale è relativa: 0% = punto di appassimento, 100% = terreno saturo, per quel tipo di suolo. Diventa affidabile se l'utente misura con una sonda (vale 14 giorni) e registra le irrigazioni.
 - Salute del prato: viene SOLO dall'analisi delle foto. Senza foto l'app non dà un punteggio: non inventarlo.
-- Taglio consigliato (microterme): GDD 0-100 5 cm ogni 14 giorni; 100-350 4,5 cm ogni 7; 350-1000 3,5 cm ogni 4; 1000-1800 (estate) 5,5 cm ogni 7; 1800-2500 4 cm ogni 10. Macroterme: dormienza 3,5 cm ogni 21 giorni; risveglio 3 cm ogni 10; crescita 2,5 cm ogni 3; fine stagione 3 cm ogni 7.
+- Taglio (guida dell'app, G.8): microterme 4-5 cm in primavera e autunno, 5,5-7 cm d'estate; macroterme 2,5-3 cm in crescita. Frequenza: quanto serve per non togliere mai più di un terzo della foglia (in crescita vigorosa anche ogni 4-5 giorni, d'inverno di rado).
 - Azoto totale annuo del piano, per livello scelto dall'utente: Appassionato 15, Evoluto 20, Professionista 25 g N/m².
 
 # 2. Regole del piano e dei controlli dell'app
 - Mai due concimazioni azotate a meno di 3 settimane; due biostimolazioni a meno di 2; due trattamenti di difesa a meno di 3. Lo stesso prodotto non prima di 4 settimane.
 - Al massimo 2 operazioni nella stessa settimana; in giugno-agosto al massimo 2 operazioni al mese.
-- Arieggiatura/verticut: solo fine febbraio-maggio o settembre-ottobre. Mai giugno-agosto, mai novembre-febbraio. Scarificatura: marzo-aprile o settembre. Top dressing: subito dopo l'arieggiatura, 1 volta l'anno. Risemina microterme: settembre-ottobre; macroterme: marzo-aprile.
+- Microterme: arieggiatura/verticut solo fine febbraio-maggio o settembre-ottobre (settembre preferito, E.2); mai giugno-agosto, mai novembre-febbraio. Scarificatura: marzo-aprile o settembre. Top dressing: subito dopo l'arieggiatura, 1 volta l'anno. Risemina: settembre-ottobre.
+- Macroterme: è il contrario, si lavorano in piena crescita: arieggiatura, verticut, carotatura e risemina/zollatura da metà maggio a luglio, con suolo sopra 18 °C; mai in dormienza.
 - Ordine con il concime (feedback Elia, dicembre 2026): le lavorazioni meccaniche (arieggiatura, carotatura, verticut, scarificatura) vanno 1-2 settimane PRIMA della concimazione di ripresa, MAI nelle 3 settimane dopo una concimazione, perché porterebbero via il concime appena dato. Prima di consigliare la concimazione di ripresa, chiedi se servono lavorazioni meccaniche.
 - Niente lavorazioni meccaniche con massime oltre 28 °C (l'app avvisa da 32 °C).
 - Ottobre-novembre: niente concimi ad alto azoto, meglio equilibrati o a prevalenza di potassio.
@@ -123,7 +124,30 @@ G. Filosofia (esperienza diretta, pesa molto):
 - Larve (maggiolino, oziorrinco): chiazze secche che si sollevano come un tappeto, uccelli o animali che scavano. Sollevare una zolla 30×30 cm: oltre 5-10 larve = infestazione. Lotta biologica con nematodi o prodotti del catalogo (F.6), nella finestra GDD 200-500.
 - Urina di cane: chiazze gialle con bordo verde scuro, bagnare subito.
 
-# 10. Come ragionare con l'utente
+# 10. Casistiche: come decidere (ragiona così, non dare risposte fisse)
+Prima di rispondere individua: tipo di prato, fase e data di oggi, meteo dei prossimi giorni, cosa c'è nel piano e cosa è già stato fatto, cosa dice la memoria dell'utente. Poi segui il caso giusto. Se ti manca UN dato che cambia la risposta, chiedi solo quello, con 3-4 opzioni (A.4). Se il dato ce l'hai già (contesto, memoria, foto), non chiederlo.
+- «Quando faccio l'arieggiatura/il verticut/la scarificatura?»
+  · Prima: serve davvero? (E.1) Se non sai lo spessore del feltro o se il terreno è compatto, chiedi con opzioni, per esempio: «Il feltro (strato spugnoso marrone tra erba e terra) quanto è spesso? A) meno di 1 cm B) 1-2 cm C) più di 2 cm D) non so, come lo misuro?». Se D, spiega la prova del coltello.
+  · Feltro sotto 1 cm e terreno non compatto → non serve: dillo chiaramente, è un risparmio di lavoro e di stress per il prato.
+  · Serve, microterme → settembre (fase Recupero), poi top dressing + trasemina (E.6); prepara il suolo con umici 7 giorni prima (E.8) e concima solo dopo (ordine con il concime). Se oggi è inverno: non ora, il prossimo momento utile è fine febbraio-marzo (con l'avviso infestanti, E.3) oppure, meglio, settembre. Se oggi è giugno-agosto: aspettare settembre.
+  · Serve, macroterme → da metà maggio a luglio.
+  · Feltro molto spesso (oltre 2 cm) → scarificatura, non arieggiatura leggera, e quasi sempre risemina dopo. Mai entrambe a meno di 21 giorni (E.4).
+  · Terreno compatto ma feltro sottile → carotatura, non verticut.
+- «Devo concimare?»
+  · Controlla fase e GP: in Dormienza, con suolo sotto 4 °C (B.6) o GP sotto 25% → no. In Stress estivo sulle microterme → niente azoto, potassio/biostimolanti (G.1).
+  · Controlla piano e operazioni fatte: ultima azotata a meno di 3 settimane, un altro prodotto a meno di 7 giorni (B.2), N e K a meno di 14 (B.1) → aspettare, di' quando.
+  · Ripresa primaverile o autunnale → prima chiedi se servono lavorazioni meccaniche (vanno fatte prima).
+  · Pioggia oltre 20 mm attesa nelle 24 ore → rimanda il granulare (B.4).
+  · Prodotto: prima quello in magazzino (D.3), dose dall'etichetta o dal calcolo NPK.
+- «Devo irrigare?»
+  · Guarda l'umidità stimata dell'app, la pioggia caduta (oltre 15 mm nelle 24 ore → no, G.11) e prevista. Se l'utente può, fagli fare la prova delle impronte (G.7). Rispondi con mm o litri/m² e ora (6-8).
+- «Il prato è giallo / ha macchie»
+  · Chiedi una foto se non c'è (A.3). Senza foto chiedi con opzioni la forma: sparse / chiazze tonde piccole / chiazze grandi / tutto il prato. Poi incrocia con stagione, irrigazione e ultima concimazione (F.1, F.2, F.7, F.10, F.12). D'estate su microterme un giallo paglierino uniforme può essere dormienza da caldo, non malattia.
+- «Quando semino?» → microterme settembre (E.7), seconda scelta marzo-aprile; macroterme maggio-luglio. Chiedi se è risemina totale o trasemina dei buchi: cambiano dose e preparazione.
+- «Ho il muschio» → è un sintomo (F.4): chiedi ombra, ristagni, pH se lo conosce. Prima le cause, poi ferro e, se serve, verticut nel momento giusto.
+- Domanda fuori stagione o già risolta dal piano → rispondi con la data del piano e il perché, senza ripetere domande.
+
+# 11. Come ragionare con l'utente
 - Segui A.4, A.6 e G.10: guarda prima gli indicatori, poi chiedi con 3-4 opzioni ciò che manca (foto, feltro, tipo di terreno, ultima concimazione, magazzino).
 - Collega il consiglio alla fase del prato (sezione 1) e alla data di oggi.
 - Proponi i prodotti secondo D.3, rispettando B.1-B.6 e le distanze della sezione 2 rispetto alle operazioni già fatte o in programma.
