@@ -1834,12 +1834,14 @@ function hasValidGardenData(cloudData){
 async function markCloudReset(userId){
   if(!supa||!userId)return;
   try{
-    await supa.from('garden_data').upsert({
+    const {error}=await supa.from('garden_data').upsert({
       user_id:userId,
       data:{reset:true,resetAt:new Date().toISOString(),profile:{...DEF_PROF,onboardingCompleted:false}},
       updated_at:new Date().toISOString()
     },{onConflict:'user_id'});
-  }catch(e){console.warn('[markCloudReset]',e?.message||e);}
+    if(error){console.warn('[markCloudReset]',error.message);return false;}
+    return true;
+  }catch(e){console.warn('[markCloudReset]',e?.message||e);return false;}
 }
 
 /* PATCH 05d — eliminazione righe utente su tabelle opzionali (best-effort; RLS/schema dipendenti) */
@@ -4858,8 +4860,11 @@ function validateOperation(newEv,allEvs,catalog,wx,grassType){
     const c=nearby(1).find(e=>e.finalProductId===newEv.finalProductId);
     if(c)warnings.push('Stesso prodotto applicato a '+(Math.abs((c.week||0)-week))+' sett. di distanza. Verifica l\'intervallo minimo di riapplicazione.');
   }
-  // B.4 — Trigger stagionali (richiede wx + grassType)
-  if(wx){
+  // B.4 — Trigger stagionali (richiede wx + grassType). Il meteo di OGGI vale solo per interventi di questi giorni
+  // e ancora da fare: prima bloccava un concime di primavera programmato in inverno, o uno già fatto.
+  const _t=Date.parse(newEv.date||newEv.dt||'');
+  const _soonOpen=Number.isFinite(_t)&&Math.abs(_t-Date.now())<=3*864e5&&!/^(completato|done|eseguit)/i.test(String(newEv.status||''))&&!newEv.done&&!newEv.completed;
+  if(wx&&_soonOpen){
     const _gp=computeGrowthPotential(wx.tmax,wx.tmin,grassType||'microterme');
     // B.4a — GP-N switch: blocca azoto se prato non cresce
     if(newEv.category==='concimazione'&&newEv.finalProductId){
@@ -7546,10 +7551,12 @@ function ProfiloEditSheet({prof,onClose,onSave}){
   // Le zone si creavano solo nell'onboarding: chi ne voleva una in piu' doveva rifare tutto.
   const [zoneList,setZoneList]=useState(()=>(Array.isArray(p.zones)?p.zones:[]).map(z=>({...z,area:String(z.area||z.m2||'')})));
   const zones=zoneList;
-  const nextZoneId=()=>{const used=new Set(zoneList.map(z=>String(z.id||'').toUpperCase()));
+  // Mai riusare l'id di una zona cancellata che ha ancora storia: la zona nuova ne ereditava foto, misure e interventi.
+  const nextZoneId=(list=zoneList)=>{const used=new Set(list.map(z=>String(z.id||'').toUpperCase()));
+    try{Object.keys(S.get('dss_zone_photos',{})||{}).forEach(k=>used.add(String(k).toUpperCase()));(S.get('dss_soil_data',[])||[]).forEach(d=>d&&d.zona&&used.add(String(d.zona).toUpperCase()));(S.get('dss_calendar_events',[])||[]).forEach(e=>(e&&Array.isArray(e.zones)?e.zones:[]).forEach(z=>used.add(String(z).toUpperCase())));}catch(e){}
     for(const c of 'ABCDEFGH')if(!used.has(c))return c;
-    return 'Z'+(zoneList.length+1);};
-  const addZone=()=>setZoneList(l=>l.length>=8?l:[...l,{id:nextZoneId(),name:'Zona '+nextZoneId(),area:'',exposure:'semi'}]);
+    for(let n=1;;n++)if(!used.has('Z'+n))return 'Z'+n;};
+  const addZone=()=>setZoneList(l=>{if(l.length>=8)return l;const id=nextZoneId(l);return [...l,{id,name:'Zona '+id,area:'',exposure:'semi'}];});
   const removeZone=(i)=>{
     const z=zoneList[i]; if(!z)return;
     const nome=z.name||('Zona '+(z.id||''));
@@ -7559,8 +7566,20 @@ function ProfiloEditSheet({prof,onClose,onSave}){
   };
   const setZoneField=(i,k,v)=>setZoneList(l=>l.map((z,n)=>n===i?{...z,[k]:v}:z));
   const num=(s)=>{const v=parseFloat((s||'').toString().replace(',','.'));return isNaN(v)?null:v;};
-  const save=()=>{
+  const [geoMsg,setGeoMsg]=useState('');const [geoBusy,setGeoBusy]=useState(false);
+  const save=async()=>{
     const patch={gardenName:gardenName.trim()||p.gardenName,street:street.trim(),streetNumber:streetNumber.trim(),city:city.trim()||p.city,location:city.trim()||p.location,grassMixture:grassMix};
+    // Indirizzo cambiato: nuove coordinate, altrimenti meteo e irrigazione restavano sul luogo vecchio.
+    const moved=(patch.city||'')!==(p.city||p.location||'')||(patch.street||'')!==(p.street||'')||(patch.streetNumber||'')!==(p.streetNumber||'');
+    if(moved&&patch.city){
+      setGeoBusy(true);setGeoMsg('');
+      try{const q=[patch.street&&(patch.street+(patch.streetNumber?' '+patch.streetNumber:'')),patch.city].filter(Boolean).join(', ');
+        const r=await fetch('https://nominatim.openstreetmap.org/search?q='+encodeURIComponent(q)+'&format=json&limit=1&accept-language=it');const j=await r.json();
+        if(Array.isArray(j)&&j[0]){patch.lat=+(+j[0].lat).toFixed(4);patch.lon=+(+j[0].lon).toFixed(4);}
+        else{setGeoBusy(false);setGeoMsg('Non trovo questo indirizzo. Controlla la città: meteo e irrigazione dipendono dalla posizione.');return;}
+      }catch(e){setGeoBusy(false);setGeoMsg('Non riesco a verificare l’indirizzo adesso (serve connessione). Riprova.');return;}
+      setGeoBusy(false);
+    }
     const ta=num(totalArea);if(ta!=null)patch.totalArea=ta;
     const gb=num(gddBase);if(gb!=null)patch.gddBase=gb;
     const fr=num(flowRate);if(fr!=null)patch.flowRateLpm=fr;
@@ -7592,7 +7611,8 @@ function ProfiloEditSheet({prof,onClose,onSave}){
           </div>`)}
           ${zoneList.length<8?html`<button class="dt-goto dt-ghost" style="margin-top:2px;border-style:dashed" onClick=${addZone}>+ Aggiungi zona</button>`:''}
         </div>
-        <button class="sh-save" onClick=${save}>Salva modifiche</button>
+        ${geoMsg?html`<div class="dt-note" style="color:var(--amber-deep,var(--amber));margin-bottom:8px;">${geoMsg}</div>`:''}
+        <button class="sh-save" onClick=${save} disabled=${geoBusy}>${geoBusy?'Verifico l’indirizzo…':'Salva modifiche'}</button>
       </div>
     </div>
   </div></${ModalPortal}>`;
@@ -10698,6 +10718,9 @@ function App(){
     setLdg(false);
   },[]);
   useEffect(()=>{if(prof?.onboardingCompleted&&prof?.lat)fetchWx();},[]);
+  // coordinate cambiate dal Profilo: meteo nuovo subito
+  const _coordKey=useRef(null);
+  useEffect(()=>{const k=prof?.lat+','+prof?.lon;if(_coordKey.current!==null&&_coordKey.current!==k&&prof?.onboardingCompleted&&prof?.lat)fetchWx(prof,true);_coordKey.current=k;},[prof?.lat,prof?.lon]);
   /* visibilitychange: ricarica se cache > 30min */
   useEffect(()=>{
     if(wxRefreshKey>0 && prof?.lat && prof?.lon && prof?.onboardingCompleted){
@@ -10792,7 +10815,7 @@ function App(){
   const setZones=null;
   const setOnboardingStep=null;
   const resetGarden=useCallback(async(skipConfirm=false,opts={})=>{
-    const{skipRedirect=false}=opts||{};
+    const{skipRedirect=false,localOnly=false}=opts||{};
     if(!skipConfirm){
       const ok=window.confirm(
         'Reset giardino: verranno cancellati TUTTI i dati del giardino corrente '+
@@ -10841,14 +10864,14 @@ function App(){
       }
     }
 
-    if(typeof markCloudReset==='function'&&userId){
-      try{
-        await Promise.race([
-          markCloudReset(userId),
-          new Promise(r=>setTimeout(r,1000))
-        ]);
-      }catch(e){
-        console.warn('[Lawnly] reset: markCloudReset error',e.message);
+    // Il reset vale solo se il cloud lo ha confermato: prima, offline, cancellava il telefono e diceva «fatto»,
+    // e al login successivo tornava il giardino vecchio.
+    if(!localOnly&&typeof markCloudReset==='function'&&userId){
+      let cloudOk=false;
+      try{cloudOk=await Promise.race([markCloudReset(userId),new Promise(r=>setTimeout(()=>r(false),10000))]);}catch(e){cloudOk=false;}
+      if(!cloudOk){
+        try{showGlobalToast('Reset non riuscito: serve connessione. I tuoi dati non sono stati toccati.','error',8000);}catch(e){}
+        return {ok:false,reason:'cloud-reset-failed'};
       }
     }
 
@@ -10906,7 +10929,7 @@ function App(){
     if(r.error){window.alert('Account non eliminato: '+r.error.message);return;}
     // token via PRIMA della pulizia: nessun salvataggio in sospeso può ricreare i dati sul server
     await supa.auth.signOut();
-    await resetGarden(true,{skipRedirect:true});
+    await resetGarden(true,{skipRedirect:true,localOnly:true}); // account già cancellato dal server
     setAuthUser(null);
     setSession(null);
     window.location.href=window.location.pathname+'?reset=account';
