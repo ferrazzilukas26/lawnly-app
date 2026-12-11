@@ -17,6 +17,9 @@ state.set('dss_zone_photos',{A:[{id:1,dt:'2026-12-01',aiAnalysis:{score:50}},{id
 assert.equal(ctx.lawnlyZoneScore('A'),80);
 assert.equal(ctx.lawnlyZoneScore('C'),null);
 assert.equal(ctx.lawnlyHealthScore(null),75,'senza diagnosi il voto viene dalle foto');
+state.set('dss_profile',{zones:[{id:'A'},{id:'C'}]});
+assert.equal(ctx.lawnlyHealthScore(null),80,'zona B cancellata: non conta');
+state.delete('dss_profile');
 // senza foto analizzate resta la vecchia regola
 state.set('dss_zone_photos',{});
 assert.equal(ctx.lawnlyHealthScore({analisi:{salute_score:66}}),null);

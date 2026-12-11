@@ -1566,7 +1566,7 @@ const Home=_ic('M4 10.5 12 3.5l8 7','M6 9.8V20h12V9.8','M10 20v-5.5h4V20');
 /* Verso l'AI parte solo il COMUNE: mai via/civico (l'indirizzo e' una stringa libera dell'utente) ne' le coordinate. */
 /* Voto salute solo se viene davvero dalle foto (analisi zona o diagnosi integrata): i 60/70 dei piani di ripiego erano inventati (feedback Elia 12/2026). */
 function lawnlyZoneScore(zid){const l=(S.get('dss_zone_photos',{})||{})[zid]||[];const p=l.filter(x=>typeof x?.aiAnalysis?.score==='number').sort((a,b)=>String(b.dt||'').localeCompare(String(a.dt||'')))[0];return p?Math.round(p.aiAnalysis.score):null;}
-function lawnlyHealthScore(d){const zs=Object.keys(S.get('dss_zone_photos',{})||{}).map(lawnlyZoneScore).filter(v=>v!=null);if(zs.length)return Math.round(zs.reduce((a,b)=>a+b,0)/zs.length);if(!d||!d.analisi||typeof d.analisi.salute_score!=='number')return null;const real=(d.zoneScores&&Object.keys(d.zoneScores).length)||(d.integratedDiagnosis&&typeof d.integratedDiagnosis.salute_score==='number');return real?Math.round(d.analisi.salute_score):null;}
+function lawnlyHealthScore(d){const pz=((S.get('dss_profile',{})||{}).zones||[]).map(z=>z.id);const zs=(pz.length?pz:Object.keys(S.get('dss_zone_photos',{})||{})).map(lawnlyZoneScore).filter(v=>v!=null);if(zs.length)return Math.round(zs.reduce((a,b)=>a+b,0)/zs.length);if(!d||!d.analisi||typeof d.analisi.salute_score!=='number')return null;const real=(d.zoneScores&&Object.keys(d.zoneScores).length)||(d.integratedDiagnosis&&typeof d.integratedDiagnosis.salute_score==='number');return real?Math.round(d.analisi.salute_score):null;}
 function lawnlyAiPlace(p){const raw=String((p&&(p.city||p.location))||'');const seg=raw.split(',').map(x=>x.trim()).filter(x=>x&&!/\d/.test(x)&&!/^(via|viale|v\.le|piazza|p\.za|corso|c\.so|strada|vicolo|largo|localit)/i.test(x));return seg.length?seg[0]:'?';}
 const AI_PROXY_URL = (window.LAWNLY_API_BASE||'')+'/api/ai';  // Vercel Function -> Anthropic (Haiku) + wx-proxy
 
@@ -1671,7 +1671,9 @@ const supa = {
         select(){ return { eq(){ return { async maybeSingle(){
           try{
             const r = await fetch((window.LAWNLY_API_BASE||'')+'/api/state',{ headers:auth() });
-            if(r.status===401) return { data:null, error:null, status:401 };
+            // Solo una lettura riuscita puo' dire "account vuoto": un 401/500 letto come vuoto mandava un utente
+            // esistente all'onboarding (e il nuovo giardino sovrascriveva quello in cloud).
+            if(!r.ok) return { data:null, error:{ message:'HTTP '+r.status, code:'HTTP_'+r.status }, status:r.status };
             const d = await r.json().catch(()=>({}));
             try{ if(d&&d.updatedAt) _lwLastSyncedAt=d.updatedAt; }catch(e){}
             return { data: d.data ? { data:d.data } : null, error:null, status:(r.ok?200:r.status) };
@@ -6536,6 +6538,8 @@ function DottorVerdeChat({prof,wx,onClose}){
   useEffect(()=>{
     if(msgs.length<2)return; // solo il saluto: niente da condividere
     try{S.set('dss_consultant_chat',msgs.filter(m=>m.text).map(m=>({role:m.role==='user'?'user':'assistant',content:m.text})));}catch(e){}
+    // senza questo la conversazione restava solo sul telefono finché non cambiava altro (il salvataggio cloud ha già il suo debounce)
+    try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
   },[msgs]);
   const [input,setInput]=useState('');
   const [busy,setBusy]=useState(false);
@@ -6690,8 +6694,8 @@ function Oggi({wx,prof,setPg}){
   const delIrr=(id)=>{try{const all=S.get('dss_irrigation_history',[])||[];S.set('dss_irrigation_history',all.filter(h=>h&&h.id!==id));try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}}catch(e){}setHistTick(t=>t+1);};
   const [editIrr,setEditIrr]=useState(null);
   const [editMin,setEditMin]=useState('');
-  const saveIrrEdit=()=>{if(!editIrr)return;const m=parseFloat((editMin||'').toString().replace(',','.'))||0;const z0=(editIrr.zones&&editIrr.zones[0])||{};const fr=(prof&&prof.flowRateLpm)||((z0.minutes&&editIrr.totalLiters)?(editIrr.totalLiters/z0.minutes):8);const lit=Math.round(m*fr);const all=S.get('dss_irrigation_history',[])||[];const i=all.findIndex(x=>x&&x.id===editIrr.id);if(i>=0){const editedZones=all[i].auto?(all[i].zones||[]).map(z=>({...z,minutes:m,minutesAtFlowRate:m,liters:m*(prof?.flowRateLpm??IRRIG_FLOW_LMIN)})):[{...z0,minutes:m,liters:lit}];all[i]={...all[i],zones:editedZones,totalLiters:editedZones.reduce((sum,z)=>sum+z.liters,0)};S.set('dss_irrigation_history',all);try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}}setEditIrr(null);setHistTick(t=>t+1);};
-  const _irrFmt=(h)=>{const d=new Date(h.timestamp||h.date||Date.now());const zn=(h.zones&&h.zones[0]&&(h.zones[0].name))||'Prato';const mins=(h.zones&&h.zones[0]&&(h.zones[0].minutes))||null;const lit=h.totalLiters||(h.zones&&h.zones[0]&&h.zones[0].liters)||null;return{dd:d.toLocaleDateString('it-IT',{day:'numeric',month:'short'}),zn,mins,lit};};
+  const saveIrrEdit=()=>{if(!editIrr)return;const m=parseFloat((editMin||'').toString().replace(',','.'))||0;const z0=(editIrr.zones&&editIrr.zones[0])||{};const fr=(prof&&prof.flowRateLpm)||((z0.minutes&&editIrr.totalLiters)?(editIrr.totalLiters/z0.minutes):8);const lit=Math.round(m*fr);const all=S.get('dss_irrigation_history',[])||[];const i=all.findIndex(x=>x&&x.id===editIrr.id);if(i>=0){const editedZones=all[i].auto?(all[i].zones||[]).map(z=>({...z,minutes:m,minutesAtFlowRate:m,liters:m*(prof?.flowRateLpm??IRRIG_FLOW_LMIN)})):(all[i].zones&&all[i].zones.length?all[i].zones:[z0]).map(z=>{const zfr=(z.minutes>0&&z.liters>0)?(z.liters/z.minutes):fr;return {...z,minutes:m,liters:Math.round(m*zfr)};});all[i]={...all[i],zones:editedZones,totalLiters:editedZones.reduce((sum,z)=>sum+z.liters,0)};S.set('dss_irrigation_history',all);try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}}setEditIrr(null);setHistTick(t=>t+1);};
+  const _irrFmt=(h)=>{const d=new Date(h.timestamp||h.date||Date.now());const zl=(h.zones||[]).map(z=>z&&(z.name||(z.id?'Zona '+z.id:''))).filter(Boolean);const zn=zl.length>1?('Zone '+zl.map(n=>n.replace(/^Zona /,'')).join(', ')):(zl[0]||'Prato');const mins=(h.zones&&h.zones[0]&&(h.zones[0].minutes))||null;const lit=h.totalLiters||(h.zones&&h.zones[0]&&h.zones[0].liters)||null;return{dd:d.toLocaleDateString('it-IT',{day:'numeric',month:'short'}),zn,mins,lit};};
 
   const name=(prof&&(prof.userName||prof.gardenName||prof.ownerName))||'';
   const hour=new Date().getHours();
@@ -7194,7 +7198,7 @@ function Piano({prof,wx,setPg}){
       try{
         if(typeof generateAnnualPlan==='function'){
           generateAnnualPlan({gardenData,profile,weather:wx,diagnosisInputs:{}},{maxTokens:4000,useHaiku:false,timeoutMs:45000,backgroundRefine:true})
-            .then(newOps=>{ if(newOps&&newOps.length){ const m2=mergePlan(doneOps,newOps.map(o=>o&&!_isDoneOp(o)?{...o,status:'da_valutare',ai_generated:true}:o)); try{saveCalendarEvents(m2);}catch(e){} try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){} setTick(t=>t+1);} })
+            .then(newOps=>{ if(newOps&&newOps.length){ /* rileggi ora: mentre l'AI lavora l'utente puo' aver registrato o chiuso interventi */ const keepNow=(S.get('dss_calendar_events',[])||[]).filter(_isUserOp); const m2=mergePlan(keepNow,newOps.map(o=>o&&!_isDoneOp(o)?{...o,status:'da_valutare',ai_generated:true}:o)); try{saveCalendarEvents(m2);}catch(e){} try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){} setTick(t=>t+1);} })
             .catch(()=>{});
         }
       }catch(e){}
@@ -7233,7 +7237,7 @@ function Piano({prof,wx,setPg}){
         if(!e)return e;
         const ed=new Date(e.date||e.dt||0);
         const isCascade=!_isDoneOp(e)&&!isNaN(ed.getTime())&&ed.getTime()>=base.getTime();
-        if(e.id===ev.id||isCascade){const nd=new Date(ed);nd.setUTCDate(nd.getUTCDate()+DELTA);return {...e,date:nd.toISOString().slice(0,10),status:e.id===ev.id?'posticipato':e.status};}
+        if(e.id===ev.id||isCascade){const nd=new Date(ed);nd.setUTCDate(nd.getUTCDate()+DELTA);const dk=nd.toISOString().slice(0,10),dl=new Date(dk+'T12:00:00');return {...e,date:dk,week:_isoWeek(dl),month:dl.getMonth()+1,year:dl.getFullYear(),status:e.id===ev.id?'posticipato':e.status};}
         return e;
       });
       saveCalendarEvents(next);
@@ -7419,9 +7423,11 @@ function ProductDetailSheet({prod,onClose,qtyInWarehouse,onManage}){
 }
 /* Gestione della scorta di un prodotto: aggiungere confezioni, consumare in FIFO, togliere.
    Sostituisce la vecchia schermata Magazzino, che aveva una grafica sua. */
-function ScortaSheet({p,onClose}){
+function ScortaSheet({p:p0,onClose}){
   const [qty,setQty]=useState('');
   const [msg,setMsg]=useState('');
+  // Sempre il prodotto aggiornato: dopo «Usa» la giacenza di p0 (letta all'apertura) era vecchia e «Ne ho ancora» scalava due volte.
+  const p=p0&&((whProducts()||[]).find(x=>x&&x.id===p0.id)||p0);
   const closeX=html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
   if(!p)return '';
   const unit=p.unit||'conf';
@@ -7430,11 +7436,15 @@ function ScortaSheet({p,onClose}){
   const sync=()=>{try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}};
   const aggiungi=()=>{
     const v=num();if(!v){setMsg('Scrivi quanto ne hai aggiunto.');return;}
-    const size=Number(p.sizeEach)||v;
-    const nPack=Math.max(1,Math.round(v/size));
+    // Confezioni intere se la quantità è un multiplo della confezione, altrimenti una sola voce con quello che hai scritto
+    // (prima 1 kg con confezioni da 5 diventava 5 kg).
+    const conf=Number(p.sizeEach)||0;
+    const intere=conf>0&&Math.abs(v/conf-Math.round(v/conf))<1e-9;
+    const size=intere?conf:v;
+    const nPack=intere?Math.round(v/conf):1;
     const packages=Array.from({length:nPack},(_,k)=>({id:Date.now()+k,size,unit,qty:size,remaining_qty:size,added_date:new Date().toISOString()}));
     try{S.set('dss_warehouse_v2',whAddPackages(whProducts(),{...p,packages,qty:size*nPack}));}catch(e){setMsg(e.message||'Non riesco ad aggiungere.');return;}
-    sync();setQty('');setMsg(nPack===1?'Aggiunta una confezione.':('Aggiunte '+nPack+' confezioni.'));
+    sync();setQty('');setMsg(intere?(nPack===1?'Aggiunta una confezione.':('Aggiunte '+nPack+' confezioni.')):('Aggiunti '+String(v).replace('.',',')+' '+unit+'.'));
   };
   const usa=()=>{
     const v=num();if(!v){setMsg('Scrivi quanto ne hai usato.');return;}
@@ -7931,7 +7941,8 @@ function RegistraLavorazioneSheet({prof,onClose,only,setPg}){
   const minutesN=parseFloat((dur||'').replace(',','.'))||0;
   const err=tipi.irr&&stato!=='Fatta'?'Le irrigazioni si registrano a cose fatte: scegli «Fatta».':(tipi.irr&&!(minutesN>0))?'Indica quanti minuti hai irrigato.':(tipi.prod&&!prod1)?'Scegli il prodotto usato.':'';
   const toggleTipo=(k)=>{ if(irrOnly)return; setTipi(t=>{const n={...t,[k]:!t[k]}; if(!n.mecc&&!n.prod&&!n.irr)n[k]=true; return n;}); };
-  const matchPid=(name)=>{try{const needle=(name||'').toLowerCase();const m=cat.find(p=>(((p.brand?p.brand+' ':'')+(p.name||'')).toLowerCase()).includes(needle.split(' ').slice(0,2).join(' ')));return m?m.id:null;}catch(e){return null;}};
+  // Nome completo «marca nome» come nel menu: con le prime due parole ogni «Padana Sementi …» diventava il primo Padana del catalogo.
+  const matchPid=(name)=>{try{const needle=(name||'').toLowerCase().trim();if(!needle)return null;const full=p=>(((p.brand?p.brand+' ':'')+(p.name||'')).toLowerCase().trim());const wh=(whProducts()||[]).find(p=>full(p)===needle);if(wh)return wh.id;const m=[...pick,...cat].find(p=>full(p)===needle);return m?m.id:null;}catch(e){return null;}};
 
   const save=()=>{
     const done=stato==='Fatta';
@@ -8329,8 +8340,10 @@ function OnboardingNew({onComplete}){
     if(!skip){try{const ex={};const now=new Date().toISOString();Object.entries(obPhotos).forEach(([zid,arr])=>{const za=ex[zid]||[];(arr||[]).forEach(p=>{if(!p.b64)return;za.push({id:p.id,b64:String(p.b64).startsWith('data:')?p.b64:('data:image/jpeg;base64,'+p.b64),name:p.name||'foto.jpg',dt:now,source:'onboarding'});});ex[zid]=za;});await addZonePhotos(ex);}catch(e){showGlobalToast('Foto non salvate: '+e.message,'error',6000);return;}}
     let ops=[];try{if(typeof generateFallbackPlan==='function')ops=generateFallbackPlan({...profile,zones:profile.zones},profile)||[];}catch(e){}
     try{saveCalendarEvents(ops);}catch(e){}
-    try{S.set('dss_diagnosis_data',{analisi:{salute_score:60,stato_generale:(skip||photoCount===0)?'Piano base — diagnosi foto da completare':'Piano generato — foto in analisi',problemi:[],operazione_top:'Conferma il calendario per iniziare'},planSource:skip?'user-skipped':'onboarding-photos',generatedAt:new Date().toISOString(),soilType:profile.soilType,lastIrrigation:profile.lastIrrigation,irrigationSetup:profile.irrigationSetup});}catch(e){}
+    try{S.set('dss_diagnosis_data',{analisi:{salute_score:60,stato_generale:(skip||photoCount===0)?'Piano iniziale pronto. Carica una foto per zona per avere il voto del prato.':'Piano iniziale pronto. Il voto del prato arriva dall’analisi delle tue foto.',problemi:[],operazione_top:'Conferma il calendario per iniziare'},planSource:skip?'user-skipped':'onboarding-photos',generatedAt:new Date().toISOString(),soilType:profile.soilType,lastIrrigation:profile.lastIrrigation,irrigationSetup:profile.irrigationSetup});}catch(e){}
     onComplete&&onComplete(profile);
+    // L'analisi delle foto dell'onboarding non partiva mai (restavano senza voto: caso Elia, dicembre 2026).
+    if(!skip&&photoCount>0){const zids=Object.keys(obPhotos).filter(z=>(obPhotos[z]||[]).length);setTimeout(async()=>{try{for(const zid of zids)await enrichOnboardingPhotosWithAI({zoneId:zid});}catch(e){console.warn('[onboarding] analisi foto',e.message);}try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}},1500);}
   };
 
   // helpers UI
@@ -8403,7 +8416,7 @@ function OnboardingNew({onComplete}){
       ${f.zones.map((z,zi)=>html`<div class="card soft" key=${zi} style="padding:12px;margin-bottom:8px;"><div style="font-weight:800;font-size:13px;margin-bottom:8px;">${z.name}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           ${(obPhotos[z.id]||[]).map(ph=>html`<div key=${ph.id} style=${'position:relative;width:70px;height:70px;border-radius:12px;background-size:cover;background-position:center;background-image:url('+(String(ph.b64).startsWith('data:')?ph.b64:'data:image/jpeg;base64,'+ph.b64)+');'}><span onClick=${()=>rmPhoto(z.id,ph.id)} style="position:absolute;top:-6px;right:-6px;width:20px;height:20px;border-radius:50%;background:var(--red);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;cursor:pointer;">×</span></div>`)}
-          ${(obPhotos[z.id]||[]).length<2?html`<label class="ob-photo-add"><input type="file" accept="image/*" capture="environment" style="display:none" onChange=${e=>addPhoto(z.id,e.target.files&&e.target.files[0])}/>📷</label>`:''}
+          ${(obPhotos[z.id]||[]).length<2?html`<label class="ob-photo-add"><input type="file" accept="image/*" style="display:none" onChange=${e=>addPhoto(z.id,e.target.files&&e.target.files[0])}/>📷</label>`:''}
         </div>
         ${(obPhotos[z.id]||[]).length===0?html`<div style="font-size:11.5px;color:var(--t3);margin-top:8px;">Nessuna foto — carica la prima immagine di questa zona.</div>`:''}</div>`)}
       <div style="margin-top:14px;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 13px;font-size:11.5px;color:var(--t2);line-height:1.5;">👨‍🔬 <b>Dottor Verde AI</b> — agronomo e biologo del suolo · Analisi climatica Open-Meteo · Piano 12 mesi con dosi Bottos</div>
@@ -9804,8 +9817,9 @@ async function runLawnZonePhotoAI(b64,mediaType,zoneCtx){
   if(!ensureAiPhotoConsent())throw new Error('Analisi delle foto non consentita. Puoi attivarla dal Profilo.');
   if(String(b64).startsWith('data:')){mediaType=b64.slice(5).split(';')[0];b64=b64.split(',')[1];}
   // zoneCtx: { name, exposure, area, grassType } — opzionale ma migliora molto l'accuratezza
-  const lang=S.get('dss_lang','it')||'it';
-  const langName=lang==='it'?'italiano':lang==='en'?'inglese':'italiano';
+  // la lingua scelta in onboarding sta nel profilo (dss_lang non viene mai scritto)
+  const lang=(S.get('dss_profile',{})||{}).lang||S.get('dss_lang','it')||'it';
+  const langName={it:'italiano',en:'inglese',fr:'francese',de:'tedesco',ru:'russo'}[lang]||'italiano';
   const prof=S.get('dss_profile',{})||{};
   const grassType=zoneCtx?.grassType||prof?.grassMixture||'microterme';
   const exposure=zoneCtx?.exposure||'';
