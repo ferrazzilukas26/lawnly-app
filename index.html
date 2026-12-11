@@ -6461,6 +6461,7 @@ function Prato({prof,wx}){
   const daAnalizzare=(zid)=>((S.get('dss_zone_photos',{})||{})[zid]||[]).filter(p=>p&&(p.b64||p.remoteId)&&typeof p.aiAnalysis?.score!=='number').length;
   const [fotoZona,setFotoZona]=useState(null);
   const analizza=async(zids)=>{
+    if(!ensureAiPhotoConsent(true)){showGlobalToast('Analisi AI delle foto disattivata: puoi attivarla dal Profilo','warning',6000);return;}
     setAnBusy(true);
     try{for(const zid of zids)await enrichOnboardingPhotosWithAI({zoneId:zid});}finally{setAnBusy(false);}
     if(zids.some(daAnalizzare))showGlobalToast('Alcune foto non sono state analizzate, riprova tra poco','error',6000);
@@ -9888,9 +9889,9 @@ function setAiPhotoConsent(granted){
   try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
   return !!granted;
 }
-function ensureAiPhotoConsent(){
+function ensureAiPhotoConsent(reask){
   const known=getAiPhotoConsent();
-  if(known!==null)return known;
+  if(known||(known===false&&!reask))return known; // reask: tap esplicito su «Analizza» richiede di nuovo
   const granted=window.confirm(
     'Per analizzare la foto del prato, Lawnly la invia al fornitore di intelligenza artificiale (Anthropic), '+
     'insieme ai dati della zona. Serve solo per il consiglio agronomico e non viene usata per altro.\n\n'+
