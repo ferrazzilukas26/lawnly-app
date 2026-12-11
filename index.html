@@ -1646,7 +1646,7 @@ const supa = {
     async getSession(){ return { data:{ session:_lwSession() } }; },
     async getUser(){ const s=_lwSession(); return { data:{ user:s?s.user:null } }; },
     async signInWithPassword({email,password}){ return _lwAuthPost('login',email,password); },
-    async signUp({email,password}){ return _lwAuthPost('signup',email,password); },
+    async signUp({email,password,invite}){ return _lwAuthPost('signup',email,password,{invite}); },
     async signOut(){ try{ localStorage.removeItem(LAWNLY_JWT_KEY); }catch(e){} currentUserId=null; window.LawnlyNative?.syncReminders?.([]); _lwFire('SIGNED_OUT'); return { error:null }; },
     async resetPasswordForEmail(email){ const r=await _lwApi({action:'reset-request',email}); return r.error?{data:null,error:r.error}:{data:{},error:null}; },
     async resetConfirm(email,code,password){ return _lwAuthPost('reset-confirm',email,password,{code}); },
@@ -5372,7 +5372,7 @@ function AuthScreen({onAuth}){
   const [email,setEmail]=useState('');const [pass,setPass]=useState('');const [pass2,setPass2]=useState('');
   const [loading,setLoading]=useState(false);const [err,setErr]=useState('');const [info,setInfo]=useState('');
   const [showPass,setShowPass]=useState(false);const [showPass2,setShowPass2]=useState(false);
-  const [code,setCode]=useState('');const [terms,setTerms]=useState(false);
+  const [code,setCode]=useState('');const [terms,setTerms]=useState(false);const [invite,setInvite]=useState('');
 
   const submit=async()=>{
     if(mode==='reset'){
@@ -5384,6 +5384,7 @@ function AuthScreen({onAuth}){
       onAuth(res.data.user,res.data.session);return;
     }
     if(!email.trim()||!pass.trim()){setErr('Inserisci email e password.');return;}
+    if(mode==='register'&&invite.replace(/[^A-Za-z0-9]/g,'').length<8){setErr('Inserisci il codice invito che hai ricevuto.');return;}
     if(mode==='register'&&pass!==pass2){setErr('Le password non coincidono.');return;}
     if(mode==='register'&&pass.length<8){setErr('Password minimo 8 caratteri.');return;}
     if(mode==='register'&&!terms){setErr('Per registrarti accetta i Termini di servizio e l\'Informativa privacy.');return;}
@@ -5396,7 +5397,7 @@ function AuthScreen({onAuth}){
     try{
       let res;
       if(mode==='login'){res=await supa.auth.signInWithPassword({email:email.trim(),password:pass});}
-      else{res=await supa.auth.signUp({email:email.trim(),password:pass});}
+      else{res=await supa.auth.signUp({email:email.trim(),password:pass,invite});}
       if(res.error)throw new Error(res.error.message);
       if(mode==='register'&&!res.data.session){setInfo('Controlla la tua email e clicca il link di conferma.');setLoading(false);return;}
       onAuth(res.data.user,res.data.session);
@@ -5426,7 +5427,7 @@ function AuthScreen({onAuth}){
 
         <div class="card lw-in" style="box-shadow:var(--sh-lg);">
           <div style="font-size:18px;font-weight:800;color:var(--ink);margin-bottom:4px;letter-spacing:-.01em;">${mode==='login'?'Bentornato 🌿':mode==='reset'?'Nuova password':'Crea il tuo account'}</div>
-          <div style="font-size:13px;color:var(--t3);margin-bottom:16px;line-height:1.45;">${mode==='login'?'Accedi per continuare a curare il tuo prato.':mode==='reset'?'Inserisci il codice ricevuto via email e scegli una nuova password.':'Bastano email e password per iniziare.'}</div>
+          <div style="font-size:13px;color:var(--t3);margin-bottom:16px;line-height:1.45;">${mode==='login'?'Accedi per continuare a curare il tuo prato.':mode==='reset'?'Inserisci il codice ricevuto via email e scegli una nuova password.':'Durante la fase di test serve il codice invito che ti abbiamo mandato.'}</div>
 
           <div class="fchips" style="margin-bottom:18px;gap:8px;">
             ${['login','register'].map(m=>html`<span key=${m} onClick=${()=>{setMode(m);setErr('');setInfo('');}} class=${'fchip'+(mode===m?' on':'')} style="flex:1;text-align:center;justify-content:center;">${m==='login'?'Accedi':'Registrati'}</span>`)}
@@ -5437,6 +5438,7 @@ function AuthScreen({onAuth}){
               <label class="flab">Email</label>
               <input class="finput" type="email" autocomplete="email" inputmode="email" placeholder="la-tua@email.com" value=${email} onInput=${e=>setEmail(e.target.value)} onKeyDown=${e=>e.key==='Enter'&&submit()}/>
             </div>
+            ${mode==='register'?html`<div><label class="flab">Codice invito</label><input class="finput" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="ABCD-2345" style="text-transform:uppercase;letter-spacing:.08em;" value=${invite} onInput=${e=>setInvite(e.target.value.toUpperCase())}/></div>`:''}
             ${mode==='reset'?html`<div><label class="flab">Codice ricevuto via email</label><input class="finput" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" value=${code} onInput=${e=>setCode(e.target.value.replace(/\D/g,''))}/></div>`:''}
             <div>
               <label class="flab">${mode==='reset'?'Nuova password':'Password'}</label>

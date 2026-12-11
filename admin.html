@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="robots" content="noindex,nofollow"/>
+<title>Lawnly — Admin</title>
+<style>
+:root{--bg:#F2F4F0;--card:#fff;--ink:#1A2218;--muted:#7C8A6E;--green:#4A7A4A;--line:rgba(0,0,0,.08);--chip:#EDF2EA}
+@media(prefers-color-scheme:dark){:root{--bg:#11150F;--card:#1C221A;--ink:#EAF0E2;--muted:#9CAA8E;--green:#9FD27E;--line:rgba(255,255,255,.10);--chip:#26301F}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,'Inter',sans-serif;padding:16px;max-width:760px;margin:0 auto}
+h1{font-size:20px;margin:8px 0 2px}h2{font-size:15px;margin-bottom:8px}
+.sub{color:var(--muted);font-size:12px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:12px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;text-align:center}
+.stat b{font-size:20px;display:block}.stat span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+label{font-size:11px;color:var(--muted);display:block;margin:10px 0 4px;text-transform:uppercase;letter-spacing:.04em}
+input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit}
+.row{display:flex;gap:8px;align-items:end}.row>div{flex:1}.row>div.n{flex:0 0 80px}
+button{padding:10px 14px;border:none;border-radius:12px;background:var(--green);color:var(--card);font-weight:700;font-size:13px;cursor:pointer}
+button.small{padding:3px 10px;font-size:11px;font-weight:600;background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}td,th{padding:6px 4px;border-top:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;font-size:11px;border-top:none}
+td.r,th.r{text-align:right}
+.code{font-family:ui-monospace,Menlo,monospace;font-weight:700;letter-spacing:.06em}
+.ok{color:var(--green);font-weight:600}.muted{color:var(--muted)}
+.new{background:var(--chip);border-radius:12px;padding:10px;margin-top:10px;font-size:13px;display:none}
+#msg{color:#B91C1C;font-size:13px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<h1>Lawnly — Admin</h1>
+<div class="sub">Codici invito per la beta e costi dell'AI. Visibile solo con la chiave admin.</div>
+<div id="msg"></div>
+
+<div class="card">
+  <h2>Codici invito</h2>
+  <div class="muted" style="font-size:12px">Ogni codice vale per una sola registrazione. Chi ha già un account entra senza codice.</div>
+  <div class="row">
+    <div><label>Per chi (nota)</label><input id="note" placeholder="es. Mario, gruppo Telegram"/></div>
+    <div class="n"><label>Quanti</label><input id="n" type="number" min="1" max="20" value="1"/></div>
+    <button id="gen">Genera</button>
+  </div>
+  <div class="new" id="new"></div>
+  <table style="margin-top:12px"><thead><tr><th>Codice</th><th>Nota</th><th>Stato</th><th></th></tr></thead><tbody id="inv"></tbody></table>
+</div>
+
+<div class="card">
+  <h2>Costi AI (ultimi 30 giorni)</h2>
+  <div class="stats"><div class="stat"><b id="today">–</b><span>Oggi</span></div><div class="stat"><b id="w">–</b><span>7 giorni</span></div><div class="stat"><b id="m">–</b><span>30 giorni</span></div></div>
+  <div class="muted" style="font-size:12px" id="budget"></div>
+  <h2 style="margin-top:12px">Per giorno</h2><table><thead><tr><th>Giorno</th><th class="r">Richieste</th><th class="r">€</th></tr></thead><tbody id="days"></tbody></table>
+  <h2 style="margin-top:12px">Per tipo</h2><table><thead><tr><th>Tipo</th><th>Modello</th><th class="r">Richieste</th><th class="r">€</th></tr></thead><tbody id="kinds"></tbody></table>
+  <h2 style="margin-top:12px">Per utente</h2><table><thead><tr><th>Utente</th><th class="r">Richieste</th><th class="r">€</th></tr></thead><tbody id="users"></tbody></table>
+</div>
+
+<script>
+// La chiave admin arriva nel link (?k=…), resta in questo browser e sparisce dall'indirizzo (come la bacheca).
+const KEY=(()=>{const u=new URL(location.href);const k=u.searchParams.get('k');
+  if(k){try{localStorage.setItem('lawnly_board_key',k);}catch(e){}u.searchParams.delete('k');history.replaceState(null,'',u.pathname+u.search);return k;}
+  try{return localStorage.getItem('lawnly_board_key')||'';}catch(e){return '';}})();
+const API='/api/admin',$=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtCode=c=>c.slice(0,4)+'-'+c.slice(4);
+const eur=v=>(v||0).toLocaleString('it-IT',{style:'currency',currency:'EUR',minimumFractionDigits:v<1?3:2,maximumFractionDigits:v<1?4:2});
+const dt=s=>s?new Date(s).toLocaleString('it-IT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+async function call(method,body,qs=''){
+  const r=await fetch(API+qs,{method,headers:{'x-board-key':KEY,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+async function loadInvites(){
+  const {invites}=await call('GET');
+  $('inv').innerHTML=invites.map(i=>`<tr><td class="code">${esc(fmtCode(i.code))}</td><td>${esc(i.note)}<div class="muted" style="font-size:11px">${dt(i.created_at)}</div></td>
+    <td>${i.used_at?`<span class="ok">Usato</span> ${dt(i.used_at)}<div class="muted" style="font-size:11px">${esc(i.email||'account eliminato')}</div>`:'<span class="muted">Libero</span>'}</td>
+    <td>${i.used_at?'':`<button class="small" data-copy="${esc(i.code)}">Copia</button> <button class="small" data-rev="${esc(i.code)}">Revoca</button>`}</td></tr>`).join('')||'<tr><td colspan="4" class="muted">Nessun codice.</td></tr>';
+}
+async function loadCosts(){
+  const c=await call('GET',null,'?what=costs&days=30');
+  $('today').textContent=eur(c.todayEur);$('w').textContent=eur(c.last7Eur);$('m').textContent=eur(c.totalEur);
+  $('budget').textContent='Tetto di spesa: '+eur(c.budgetEurDay)+' al giorno per tutta l\'app (oltre, il Dottor Verde si ferma fino a mezzanotte).';
+  $('days').innerHTML=c.byDay.map(r=>`<tr><td>${esc(r.day)}</td><td class="r">${r.n}</td><td class="r">${eur(r.eur)}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">Ancora nessun dato.</td></tr>';
+  $('kinds').innerHTML=c.byKind.map(r=>`<tr><td>${esc(r.kind)}</td><td class="muted">${esc(r.model.replace('claude-',''))}</td><td class="r">${r.n}</td><td class="r">${eur(r.eur)}</td></tr>`).join('');
+  $('users').innerHTML=c.byUser.map(r=>`<tr><td>${esc(r.user)}</td><td class="r">${r.n}</td><td class="r">${eur(r.eur)}</td></tr>`).join('');
+}
+$('gen').onclick=async()=>{
+  try{const {codes}=await call('POST',{action:'invite',note:$('note').value,n:$('n').value});
+    $('new').style.display='block';
+    $('new').innerHTML='Nuovi codici: '+codes.map(c=>`<span class="code">${esc(fmtCode(c))}</span>`).join(', ')+
+      `<div style="margin-top:6px"><button class="small" data-copyall="${esc(codes.join(' '))}">Copia tutti</button></div>`;
+    $('note').value='';await loadInvites();}
+  catch(e){$('msg').textContent=e.message;}
+};
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.copy||b.dataset.copyall){const t=(b.dataset.copy?[b.dataset.copy]:b.dataset.copyall.split(' ')).map(fmtCode).join('\n');
+    try{await navigator.clipboard.writeText(t);b.textContent='Copiato';}catch(_){prompt('Copia il codice:',t);}}
+  if(b.dataset.rev){if(!confirm('Revocare il codice '+fmtCode(b.dataset.rev)+'?'))return;
+    try{await call('POST',{action:'revoke',code:b.dataset.rev});await loadInvites();}catch(err){$('msg').textContent=err.message;}}
+});
+(async()=>{
+  if(!KEY){$('msg').textContent='Apri questa pagina con il link admin (…/admin.html?k=CHIAVE).';return;}
+  try{await Promise.all([loadInvites(),loadCosts()]);}catch(e){$('msg').textContent=e.message==='chiave admin mancante o non valida'?'Chiave admin non valida.':e.message;}
+})();
+</script>
+</body>
+</html>

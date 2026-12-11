@@ -11,7 +11,7 @@
 //   ANTHROPIC_API_KEY   (https://console.anthropic.com -> API keys)
 //   AI_MODEL            optional, default 'claude-haiku-5-5'
 
-import { cors, sql, readBody, authUser, verifyToken, bearer } from './_db.js';
+import { cors, sql, readBody, authUser, verifyToken, bearer, USD_PER_EUR } from './_db.js';
 import { KNOWLEDGE } from './_knowledge.js';
 
 const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';
@@ -20,8 +20,6 @@ const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT || 40); // per utente, per
 // Tetto di spesa per tutta l'app, in euro al giorno (deciso da Lukas 11/12/2026: 3 € per raccogliere i primi
 // dati e poi tararlo). La registrazione è aperta: il limite per utente da solo non limita la spesa.
 const DAILY_BUDGET_EUR = Number(process.env.AI_DAILY_BUDGET_EUR || 3);
-// ponytail: cambio fisso e prudente (1 € = 1,10 $, con il cambio vero il tetto scatta un po' prima); env se serve preciso.
-const USD_PER_EUR = Number(process.env.USD_PER_EUR || 1.10);
 // Prezzi $ per milione di token (platform.claude.com/docs/en/about-claude/pricing, 11/12/2026; Haiku: prompt fino a 100k token,
 // garantito da TEXT_MAX). Ordine: input, scrittura cache 5 min, lettura cache, output (ragionamento compreso).
 const PRICES = {

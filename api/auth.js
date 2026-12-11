@@ -1,6 +1,6 @@
 // Autenticazione, recupero password e cancellazione account.
 import crypto from 'crypto';
-import { cors, sql, signToken, verifyToken, bearer, hashPassword, verifyPassword, readBody, ensureAccountTables, passFp } from './_db.js';
+import { cors, sql, signToken, verifyToken, bearer, hashPassword, verifyPassword, readBody, ensureAccountTables, passFp, ensureInviteTable, normInvite } from './_db.js';
 
 const SIGNUPS_PER_IP_DAY = 10;
 const codeHash = code => crypto.createHash('sha256').update(code).digest('hex');
@@ -124,7 +124,19 @@ export default async function handler(req, res) {
         await sql`delete from lawnly_auth_attempts where id = ${att.id}`; // un'email già usata non consuma il limite
         return fail(409, 'Email già registrata. Usa il login.');
       }
-      const [u] = await sql`insert into users (email, pass_hash) values (${em}, ${hashPassword(password)}) returning id, email, pass_hash`;
+      // Codice invito (beta privata): bloccato, utente creato e codice segnato come usato in UNA istruzione,
+      // così due registrazioni in parallelo non usano lo stesso codice e un errore non lo brucia.
+      const invite = normInvite(body.invite);
+      if (!invite) return fail(400, 'Serve un codice invito per registrarti.');
+      await ensureInviteTable();
+      const [u] = await sql`with inv as (
+          select code from lawnly_invites where code = ${invite} and used_at is null for update
+        ), nu as (
+          insert into users (email, pass_hash) select ${em}, ${hashPassword(password)} from inv returning id, email, pass_hash
+        ), used as (
+          update lawnly_invites set used_at = now(), used_by = (select id::text from nu) where code in (select code from inv) and exists (select 1 from nu)
+        ) select * from nu`;
+      if (!u) return fail(400, 'Codice invito non valido o già usato.');
       return res.status(200).json(session(u));
     }
     await ensureAccountTables();

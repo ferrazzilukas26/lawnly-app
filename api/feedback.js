@@ -3,7 +3,7 @@
 //   GET ?photo=<id>           -> l'immagine (binaria)
 //   POST { author,type,section,rating,text,photo? } -> { ok, item }   photo = data URL jpeg/png/webp < 2MB
 //   PATCH { id, status: 'aperto'|'in_lavorazione'|'risolto'|'scartato' } -> { ok }   scartato = lezione del Dottor Verde tolta
-import { cors, sql, readBody } from './_db.js';
+import { cors, sql, readBody, boardRole as roleOf } from './_db.js';
 
 let _ready = false;
 async function ensure() {
@@ -32,15 +32,6 @@ const STATUSES = new Set(['aperto', 'in_lavorazione', 'risolto', 'scartato']);
 //   BOARD_KEY       -> tester: legge l'elenco e scrive una segnalazione
 //   BOARD_ADMIN_KEY -> in piu': foto, attivita' dei tester, cambio di stato
 // Senza chiavi configurate l'endpoint resta chiuso, non aperto.
-function roleOf(req) {
-  const given = String(req.headers['x-board-key'] || (req.query && req.query.k) || '');
-  if (!given) return null;
-  const admin = process.env.BOARD_ADMIN_KEY || '';
-  const tester = process.env.BOARD_KEY || '';
-  if (admin && given === admin) return 'admin';
-  if (tester && given === tester) return 'tester';
-  return null;
-}
 
 export default async function handler(req, res) {
   if (cors(req, res)) return;

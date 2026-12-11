@@ -120,3 +120,29 @@ export async function ensureAccountTables() {
   )`);
   _accountReady = true;
 }
+
+// Chiavi condivise della bacheca (header x-board-key o ?k=): BOARD_KEY = tester, BOARD_ADMIN_KEY = admin.
+// Le usano la bacheca (feedback.js) e la pagina admin (admin.js). Senza chiavi configurate: chiuso.
+export function boardRole(req) {
+  const given = String(req.headers['x-board-key'] || (req.query && req.query.k) || '');
+  if (!given) return null;
+  const admin = process.env.BOARD_ADMIN_KEY || '';
+  const tester = process.env.BOARD_KEY || '';
+  if (admin && given === admin) return 'admin';
+  if (tester && given === tester) return 'tester';
+  return null;
+}
+
+// Codici invito: in beta ci si registra solo con un codice generato dall'admin, valido una volta.
+let _invitesReady = false;
+export async function ensureInviteTable() {
+  if (_invitesReady) return;
+  await sql`create table if not exists lawnly_invites (
+    code text primary key, note text not null default '', created_at timestamptz not null default now(),
+    used_at timestamptz, used_by text
+  )`;
+  _invitesReady = true;
+}
+export const normInvite = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+// ponytail: cambio fisso e prudente (1 € = 1,10 $: con il cambio vero il tetto di spesa scatta un po' prima); env se serve preciso.
+export const USD_PER_EUR = Number(process.env.USD_PER_EUR || 1.10);
