@@ -15,12 +15,13 @@ const sql = async (strings, ...v) => {
   if (q.includes('insert into lawnly_ai_lessons')) { const l = { id: db.lessons.length + 1, text: v[0], note: v[1] }; db.lessons.push(l); return [{ id: l.id }]; }
   if (q.includes('insert into lawnly_feedback')) { const b = { id: 100 + db.board.length, text: v[0], status: 'aperto' }; db.board.push(b); return [{ id: b.id }]; }
   if (q.includes('update lawnly_ai_lessons')) { db.lessons.find((l) => l.id === v[1]).board_id = v[0]; return []; }
+  if (q.includes('lawnly_ai_cost')) return q.includes('sum(usd)') ? [{ usd: 0 }] : [];
   if (q.includes('from app_state')) return [{ p: { userName: 'Elia', gardenName: 'Prato di Elia', audienceLevel: 'esperto' } }];
   throw new Error('query non prevista: ' + q);
 };
 mock.module('../api/_db.js', { namedExports: {
   sql, cors: () => false, readBody: async (req) => req.body, authUser: async () => ({ uid: 7 }),
-  verifyToken: () => ({ uid: 7 }), bearer: () => 't',
+  verifyToken: () => ({ uid: 7 }), bearer: () => 't', USD_PER_EUR: 1.10,
 } });
 
 const calls = [];
@@ -43,7 +44,7 @@ test('chat: sapere, lezioni, nome, memoria, data e contesto del telefono nel sys
   assert.equal(r.c, 200); assert.equal(r.j.content[0].text, 'Ciao Elia');
   const c = calls.at(-1); const sys = c.system.map((b) => b.text).join('\n');
   assert.equal(c.model, 'claude-haiku-5-5'); assert.equal(c.output_config.effort, 'medium');
-  for (const s of ['Sei il Dottor Verde', 'Ordine delle operazioni', 'Regola comunitaria X', 'Nome: Elia', 'Ha un robot tagliaerba', 'CTX', '<oggi>']) assert.ok(sys.includes(s), s);
+  for (const s of ['Sei il Dottor Verde', 'Ordine con il concime', 'Regola comunitaria X', 'Nome: Elia', 'Ha un robot tagliaerba', 'CTX', '<oggi>']) assert.ok(sys.includes(s), s);
   assert.ok(c.system[0].cache_control && c.system[1].cache_control && !c.system[2].cache_control, 'cache solo sui blocchi fissi');
 });
 

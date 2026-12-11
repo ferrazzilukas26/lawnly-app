@@ -311,6 +311,9 @@ input[type=range]{width:100%;accent-color:var(--green);cursor:pointer;margin:6px
   padding:calc(var(--sat) + 12px) 18px calc(var(--nav-h) + var(--sab) + 26px);display:flex;flex-direction:column;gap:14px;}
 .rdz::-webkit-scrollbar{display:none;}
 .rdz .head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 2px 2px;}
+/* Titolo mai spezzato: se i pulsanti non ci stanno vanno sotto, allineati a sinistra */
+.rdz .head{flex-wrap:wrap;row-gap:12px;}
+.rdz .head>div:first-child{flex:1 0 auto;}
 .rdz .head-hi{font-size:12px;color:var(--t3);font-weight:600;}
 .rdz .head-name{font-size:17px;font-weight:800;letter-spacing:-0.3px;line-height:1.1;margin-top:1px;}
 .rdz .head-name .serif{font-family:var(--serif);font-weight:600;font-style:italic;}
@@ -2614,8 +2617,8 @@ async function getLocalGddBaseline(lat,lon,grassType='microterme'){
   }
   const today=new Date();
   const threeYrs=new Date(today.getFullYear()-3,today.getMonth(),today.getDate());
-  const start=threeYrs.toISOString().slice(0,10);
-  const end=today.toISOString().slice(0,10);
+  const start=_ymd(threeYrs);
+  const end=_ymd(today);
   try{
     const url=`https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}&start_date=${start}&end_date=${end}&daily=temperature_2m_max,temperature_2m_min&timezone=auto`;
     const d=await wxProxy(url);
@@ -4122,7 +4125,7 @@ function calcWaterBalance(params){
   const _recent=_hist.slice(-30);
   // Aggiunge i dati di OGGI dal forecast se non già presenti nello storico
   // (l'archive API arriva fino a ieri — la pioggia di stanotte sarebbe persa)
-  const _todayStr=new Date().toISOString().slice(0,10);
+  const _todayStr=_ymd();
   const _todayInHist=_recent.some(d=>(d.date||'').startsWith(_todayStr));
   if(!_todayInHist){
     const _td=wxData?.todayData||{};
@@ -4180,8 +4183,8 @@ function calcWaterBalance(params){
       if(isFinite(_measTs)&&_ageD>=-0.5&&_ageD<=30){
         let _thM=vwcUserScaleToTheta(parseFloat(_meas.um),_soilType);
         _thM=Math.max(_lp.root.wpFloor||_lp.root.wp,Math.min(_lp.root.fc,_thM));
-        const _measDay=new Date(_measTs).toISOString().slice(0,10);
-        const _todayDay2=new Date().toISOString().slice(0,10);
+        const _measDay=_ymd(new Date(_measTs));
+        const _todayDay2=_ymd();
         const _satTh=Math.min(0.5,_lp.root.fc*1.6);
         const _Zm=_lp.root.depth*1000;
         // evolve dai giorni SUCCESSIVI alla misura (il giorno della misura = ancora) fino a oggi
@@ -4213,7 +4216,7 @@ function calcWaterBalance(params){
   const _rawMm=_lp.root.raw||_tawMm*0.5;
   // Forecast rain next 2 days (legge forecast7 — wx non espone "forecast")
   const _fcAll=wxData?.forecast||wxData?.forecast7||wxData?.forecastDaily||[];
-  const _todayK=new Date().toISOString().slice(0,10);
+  const _todayK=_ymd();
   const _fcArr=(()=>{const fut=_fcAll.filter(d=>((d.date||d.dt||'')>=_todayK));return (fut.length?fut:_fcAll);})();
   const _rainNext2d=+(_fcArr.slice(0,2).reduce((s,d)=>s+(+(d.precipitation_sum??d.precipitation??d.rain??0)),0)).toFixed(1);
   // Today ET and need — PATCH v9: usa ET₀ di OGGI (todayData/forecast), non l'ultimo archivio (ieri)
@@ -4288,10 +4291,15 @@ function calcWaterBalance(params){
   return result;
 }
 
+/* Data YYYY-MM-DD del calendario LOCALE. toISOString() usa UTC: in Italia tra 00:00 e 01/02 da' il giorno prima,
+   e una data costruita a mezzanotte locale scivola sempre indietro di un giorno. */
+/* Dose numerica del piano = g/m² (vedi generateFallbackPlan): senza unità l'utente legge «30» e basta. */
+function _doseLbl(v){if(v==null||v==='')return '';const t=String(v).trim();return /^\d+([.,]\d+)?$/.test(t)?t.replace('.',',')+' g/m²':t;}
+function _ymd(d){return (d||new Date()).toLocaleDateString('sv-SE');}
 function sameDay(d1,d2){
   try{
-    const a=new Date(d1).toISOString().slice(0,10);
-    const b=new Date(d2).toISOString().slice(0,10);
+    const a=_ymd(new Date(d1));
+    const b=_ymd(new Date(d2));
     return a===b;
   }catch{return false;}
 }
@@ -4750,8 +4758,8 @@ const isOpClosed=op=>{const s=opStatus(op);return s===OP_STATUS.ESEGUITA||s===OP
 const HORIZON_DAYS=84;
 const STALE_BATCH_DAYS=60,STALE_RESET_DAYS=180;
 const _opISO=op=>((op&&(op.date||op.dt))||'').slice(0,10);
-const isOpOverdue=(op,todayISO)=>{const d=_opISO(op);return !!d&&d<(todayISO||new Date().toISOString().slice(0,10))&&isOpOpen(op);};
-function getOverdueOps(evs){const t=new Date().toISOString().slice(0,10);return(evs||[]).filter(o=>o&&isOpOverdue(o,t));}
+const isOpOverdue=(op,todayISO)=>{const d=_opISO(op);return !!d&&d<(todayISO||_ymd())&&isOpOpen(op);};
+function getOverdueOps(evs){const t=_ymd();return(evs||[]).filter(o=>o&&isOpOverdue(o,t));}
 let _sessionDaysAway=null;
 function daysSinceLastActive(){
   if(_sessionDaysAway!==null)return _sessionDaysAway;
@@ -4770,8 +4778,8 @@ function computeHorizon(evs){
   const overdue=getOverdueOps(evs);
   const stale=calendarStaleness(evs);
   const today=new Date();
-  if(overdue.length>0)return{dateISO:new Date(today.getTime()+HORIZON_DAYS*86400000).toISOString().slice(0,10),blocked:true,reason:stale.level==='reset'?'reset':'overdue',overdueCount:overdue.length,staleness:stale};
-  return{dateISO:new Date(today.getTime()+HORIZON_DAYS*86400000).toISOString().slice(0,10),blocked:false,reason:null,overdueCount:0,staleness:stale};
+  if(overdue.length>0)return{dateISO:_ymd(new Date(today.getTime()+HORIZON_DAYS*86400000)),blocked:true,reason:stale.level==='reset'?'reset':'overdue',overdueCount:overdue.length,staleness:stale};
+  return{dateISO:_ymd(new Date(today.getTime()+HORIZON_DAYS*86400000)),blocked:false,reason:null,overdueCount:0,staleness:stale};
 }
 function withinHorizon(op,horizonISO){
   const d=_opISO(op);
@@ -4899,7 +4907,7 @@ function prepareCalendarOperation(op){
   if(opStatus(n)===OP_STATUS.ESEGUITA)n.status='completato';
   return n;
 }
-function validateAndConfirmOp(newEv,onReject=message=>alert(message)){
+function validateAndConfirmOp(newEv,onReject=message=>alert(message),interactive=true){
   try{
     const wxr=window.__LAWNLY_WX__||null,td=wxr?.todayData||{};
     const wx=wxr?{tmax:td.tmax??null,tmin:td.tmin??null,humidity:td.humidity??null}:null;
@@ -4908,6 +4916,8 @@ function validateAndConfirmOp(newEv,onReject=message=>alert(message)){
     const v=validateOperation(newEv,evs,window.__LAWNLY_CATALOG__||[],wx,prof.grassMixture||'microterme');
     if(!newEv.week||!Number.isFinite(Date.parse(newEv.date||newEv.dt)))v.errors.push('Data o settimana dell’operazione non valida.');
     if(v.errors.length){onReject(v.errors.join('\n'));return false;}
+    // Salvataggi di sistema (piano AI, segna fatta, rinvii): niente dialog, l'avviso resta sull'operazione.
+    if(!interactive){if(v.warnings.length)newEv.agroWarnings=v.warnings;else delete newEv.agroWarnings;return true;}
     if(v.warnings.length&&!confirm('⚠ Attenzione agronomica:\n\n'+v.warnings.join('\n\n')+'\n\nProcedere comunque?')){onReject('Operazione non confermata: '+v.warnings.join(' '));return false;}
     return true;
   }catch(e){onReject('Validazione non riuscita: '+e.message);return false;}
@@ -4926,7 +4936,7 @@ function restoreOperationStock(products,consumed){
     return{...pk,unit,remaining_qty:entries.reduce((q,c)=>addQuantity(q,{qty:c.used,unit:c.unit}),{qty:pk.remaining_qty||0,unit}).qty};
   })}));
 }
-function applyCalendarOperation(operation,{source='manual',remove=false,undo=false,onReject=message=>alert(message)}={}){
+function applyCalendarOperation(operation,{source='manual',remove=false,undo=false,interactive=true,onReject=message=>alert(message)}={}){
   const evs=S.get('dss_calendar_events',[])||[];
   const previous=evs.find(e=>e&&e.id===operation.id)||null;
   let n=undo?previous?.chatUndo?.before:operation;
@@ -4938,7 +4948,7 @@ function applyCalendarOperation(operation,{source='manual',remove=false,undo=fal
     if(!undo&&operation.status&&_LEGACY_STATUS_MAP[operation.status]!==OP_STATUS.ESEGUITA){input.done=false;input.completed=false;input.confirmed=false;}
     n=prepareCalendarOperation(input);
     let reason='';
-    if(!undo&&!validateAndConfirmOp(n,message=>{reason=message;onReject(message);}))return{ok:false,reason};
+    if(!undo&&!validateAndConfirmOp(n,message=>{reason=message;onReject(message);},interactive))return{ok:false,reason};
   }
   let products=whProducts(),stockChanged=false;
   const wasDone=previous&&opStatus(previous)===OP_STATUS.ESEGUITA;
@@ -4984,12 +4994,14 @@ function applyCalendarOperation(operation,{source='manual',remove=false,undo=fal
 // Anche rigenerazioni e modifiche a liste passano dall'ingresso applicativo.
 function saveCalendarEvents(next){
   const before=S.get('dss_calendar_events',[])||[];
-  let ok=true;
+  let ok=true;const rejected=[];
   for(const op of next.filter(Boolean)){
     const old=before.find(e=>e.id===op.id);
     if(old&&JSON.stringify(old)===JSON.stringify(op))continue;
-    if(!applyCalendarOperation(op).ok)ok=false;
+    if(!applyCalendarOperation(op,{interactive:false,onReject:m=>rejected.push((op.name||op.title||'Operazione')+': '+m)}).ok)ok=false;
   }
+  // Un solo avviso per tutto il lotto (prima: un alert per ogni operazione, anche in background).
+  if(rejected.length){console.warn('[piano] non salvate',rejected);try{showGlobalToast(rejected.length===1?rejected[0]:(rejected.length+' interventi non salvati. '+rejected[0]),'warning',7000);}catch(e){}}
   if(ok)for(const old of before)if(!next.some(e=>e&&e.id===old.id))applyCalendarOperation(old,{remove:true});
   return ok;
 }
@@ -5040,7 +5052,7 @@ function generateFallbackPlan(gardenData,profile){
       }catch(e){console.warn('[Lawnly] match fn error',e);}
     }
     // Data calcolata dalla settimana ISO, non hardcodata al giorno 15
-    const dateStr=(()=>{const d=new Date(year,0,1+(t.week-1)*7);return d.toISOString().slice(0,10);})();
+    const dateStr=(()=>{const j4=new Date(year,0,4);const d=new Date(year,0,4-((j4.getDay()+6)%7)+(t.week-1)*7);return _ymd(d);})();
     return{
       id:'fb_'+Date.now()+'_'+i,
       date:dateStr,
@@ -5059,7 +5071,7 @@ function generateFallbackPlan(gardenData,profile){
       status:'planned',
       source:'rule_based_fallback',
       priority:'normale',
-      notes:'Generato da regole fallback (AI non disponibile)',
+      notes:'Intervento tipico di stagione. Il Dottor Verde lo adatta al tuo prato quando ricalibri il piano.',
       title:t.name,
       phase:t.name,
       ai:false,
@@ -6607,7 +6619,7 @@ function DottorVerdeChat({prof,wx,onClose}){
     props.forEach((p,i)=>{
       const cat=p.category||'concimazione';
       const legacy=(typeof CATEGORY_TO_LEGACY_TYPE!=='undefined'&&CATEGORY_TO_LEGACY_TYPE[cat])||'trattamento';
-      const ev={id:'op_'+Date.now().toString(36)+'_'+i,date:p.date||new Date().toISOString().slice(0,10),category:cat,type:legacy,name:p.name,title:p.name,phase:p.name,zones:(zones||[]).map(z=>z.id||z.name),product:p.product||null,doseGm2:p.doseGm2||0,doses:[],notes:'Suggerita dal Dottor Verde',status:'programmato',year:new Date().getFullYear(),ai_generated:true,_source:'dottorverde'};
+      const ev={id:'op_'+Date.now().toString(36)+'_'+i,date:p.date||_ymd(),category:cat,type:legacy,name:p.name,title:p.name,phase:p.name,zones:(zones||[]).map(z=>z.id||z.name),product:p.product||null,doseGm2:p.doseGm2||0,doses:[],notes:'Suggerita dal Dottor Verde',status:'programmato',year:new Date().getFullYear(),ai_generated:true,_source:'dottorverde'};
       if(!applyCalendarOperation(ev).ok)return;
       try{if(typeof queueOperationFeedback==='function')queueOperationFeedback({type:'added',operation:ev,oldOperation:null,gardenData:prof,profile:prof,gdd:wx});}catch(e){}
       added.push(p);
@@ -6719,13 +6731,15 @@ function Oggi({wx,prof,setPg}){
 
   const fr=(wx&&typeof wx.fungalRisk==='number')?wx.fungalRisk:null;
   const issues=[];zones.forEach(z=>{const m=soilData.filter(d=>d.zona===z.id&&d.dt).sort((a,b)=>(b.dt||'').localeCompare(a.dt||''))[0];if(m){if(m.um!=null&&m.um<25)issues.push(1);if(m.ph!=null&&(m.ph<6||m.ph>7.2))issues.push(1);}});
+  if(salute!=null&&salute<70)issues.push(1);
   const nIssues=issues.length;
+  const statoNoData=!nIssues&&salute==null&&!soilData.length;
 
   const fc=upcomingForecastDays(wx);
   const fcDays=(n)=>fc.slice(0,n).map((d,i)=>{const dt=new Date(d.date||d.dt||Date.now());const lbl=i===0?'Oggi':dt.toLocaleDateString('it-IT',{weekday:'short'}).replace('.','').replace(/^./,c=>c.toUpperCase());return{lbl,dd:dt.getDate()+'/'+(dt.getMonth()+1),t:Math.round(d.tmax),mm:(d.precipitation??d.rain??0),kind:_wxIcon(d.weathercode??d.weather_code,d.precipitation??d.rain)};});
 
-  const nextOp=(()=>{const evs=S.get('dss_calendar_events',[])||[];const cutoff=new Date(Date.now()-14*86400000).toISOString().slice(0,10);const fut=evs.filter(e=>e&&(e.date||e.dt)&&(e.date||e.dt).slice(0,10)>=cutoff&&!e.done&&!e.completed&&e.status!=='completato').sort((a,b)=>((a.date||a.dt)).localeCompare(b.date||b.dt));return fut[0]||null;})();
-  const nextDay=(()=>{if(!nextOp)return null;const d=new Date((nextOp.date||nextOp.dt));if(isNaN(d))return null;const a=new Date(d);a.setDate(d.getDate()-((d.getDay()+6)%7));const b=new Date(a);b.setDate(a.getDate()+6);const M=x=>x.toLocaleDateString('it-IT',{month:'long'});const same=a.getMonth()===b.getMonth();return{days:a.getDate()+'–'+b.getDate(),mon:same?M(a).slice(0,3):(M(a).slice(0,3)+'/'+M(b).slice(0,3)),wk:'S.'+Math.ceil(((d-new Date(d.getFullYear(),0,1))/86400000+1)/7),range:same?(a.getDate()+'–'+b.getDate()+' '+M(a)):(a.getDate()+' '+M(a)+' – '+b.getDate()+' '+M(b))};})();
+  const nextOp=(()=>{const evs=S.get('dss_calendar_events',[])||[];const cutoff=_ymd(new Date(Date.now()-14*86400000));const fut=evs.filter(e=>e&&(e.date||e.dt)&&(e.date||e.dt).slice(0,10)>=cutoff&&!e.done&&!e.completed&&e.status!=='completato').sort((a,b)=>((a.date||a.dt)).localeCompare(b.date||b.dt));return fut[0]||null;})();
+  const nextDay=(()=>{if(!nextOp)return null;const d=new Date((nextOp.date||nextOp.dt));if(isNaN(d))return null;const a=new Date(d);a.setDate(d.getDate()-((d.getDay()+6)%7));const b=new Date(a);b.setDate(a.getDate()+6);const M=x=>x.toLocaleDateString('it-IT',{month:'long'});const same=a.getMonth()===b.getMonth();return{days:a.getDate()+'–'+b.getDate(),mon:same?M(a).slice(0,3):(M(a).slice(0,3)+'/'+M(b).slice(0,3)),wk:'S.'+_isoWeek(d),range:same?(a.getDate()+'–'+b.getDate()+' '+M(a)):(a.getDate()+' '+M(a)+' – '+b.getDate()+' '+M(b))};})();
 
   const goChev=html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
   const closeX=html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
@@ -6785,7 +6799,7 @@ function Oggi({wx,prof,setPg}){
   const gddDesc='I GDD (gradi-giorno) misurano l’energia termica accumulata sopra la base '+gddBase+'°C e guidano concimazioni, semine e tagli. '+(_gddState?.stageAdvice||'');
   const opWater=nextOp&&(nextOp.water||(/liquid|biostim|fung|ml/i.test((nextOp.category||nextOp.name||''))?'5 L / 100 m²':null));
   const opTot=(()=>{if(!nextOp||!nextOp.dose||!(prof&&prof.totalArea))return null;const m=(''+nextOp.dose).match(/([\d.,]+)\s*ml\s*\/\s*100/);if(m){const per=parseFloat(m[1].replace(',','.'));return '~'+Math.round(per*(prof.totalArea/100))+' ml';}return null;})();
-  const opDose=nextOp&&(nextOp.dose||(nextOp.doseGm2>0?(nextOp.doseGm2+' g/m²'):null));
+  const opDose=nextOp&&(_doseLbl(nextOp.dose)||(nextOp.doseGm2>0?_doseLbl(nextOp.doseGm2):null));
   const opArea=(()=>{if(!nextOp)return (prof&&prof.totalArea)||null;const zs=(prof&&prof.zones)||[];const ids=Array.isArray(nextOp.zones)?nextOp.zones:null;if(ids&&ids.length&&zs.length){const tot=zs.filter(z=>ids.includes(z.id||z.name)).reduce((s,z)=>s+(parseFloat(z.area||z.m2)||0),0);if(tot>0)return tot;}return (prof&&prof.totalArea)||null;})();
   const opTotal=(()=>{if(!nextOp)return null;if(nextOp.doseGm2>0&&opArea){const kg=fromBase(toBase(nextOp.doseGm2*opArea,'g'),'kg');return kg>=1?('~'+kg.toFixed(2)+' kg'):('~'+Math.round(toBase(kg,'kg').qty)+' g');}return opTot;})();
   const val=(l,r)=>html`<div class="dt-val"><span class="dt-val-l">${l}</span><span class="dt-val-r">${r}</span></div>`;
@@ -6862,6 +6876,7 @@ function Oggi({wx,prof,setPg}){
       <button class="dt-goto" onClick=${()=>{closeS();setPg&&setPg('meteo2');}}>Vai a Meteo ${goChev}</button></div>`},
     'sh-stato':{title:'Stato del prato',body:html`<div>
       ${seasonLbl?html`<div class="dt-val" style="border:none;padding-bottom:6px;"><span class="dt-val-l">Stato stagione</span><span style=${'background:'+colVar(seasonCol)+'22;color:'+colVar(seasonCol)+';padding:6px 14px;border-radius:999px;font-weight:800;font-size:12.5px;'}>${seasonLbl}</span></div>`:''}
+      <div class="dt-val" style="border:none;padding-bottom:6px;"><span class="dt-val-l">Voto foto AI</span><span style=${'font-weight:800;font-size:15px;color:'+(salute==null?'var(--t3)':salute>=70?'var(--green)':'var(--amber)')}>${salute==null?'Nessuna foto analizzata':salute+'/100'}</span></div>
       <div class="dt-eye">Parametri agronomici</div>
       ${INDS?IND_ORDER.map(k=>indRow(k)):html`<div class="dt-note">Indicatori non disponibili (dati meteo/suolo mancanti).</div>`}
       ${recos.length?html`<div class="dt-eye" style="margin-top:20px;">Raccomandazione AI · Dottor Verde</div>${recos.map((r,i)=>html`<div class="dt-reco" key=${i}><div class="dt-reco-t">${r.t}</div><div class="dt-reco-d">${r.d}</div></div>`)}`:''}
@@ -6935,7 +6950,7 @@ function Oggi({wx,prof,setPg}){
       ${slides.map((u,i)=>html`<div key=${i} class=${'pslide'+(i===slide?' on':'')} style=${u?('background-image:url('+u+')'):'background:linear-gradient(150deg,#6FA84B,#3C6A2B)'}></div>`)}
       <div class="phero-grad"></div>
       <div class="phero-top"><span class="hstatus"><i></i>${dateLabel} · Live</span><div class="pdots">${slides.length<2?'':slides.map((_,i)=>html`<span key=${i} class=${'pdot'+(i===slide?' on':'')} onClick=${()=>setSlide(i)}></span>`)}</div></div>
-      <div class="phero-bot"><div><div class="phero-h">${salute==null?'Il tuo prato':(salute>=75?'Il tuo prato sta bene':(salute>=50?'Il prato richiede attenzione':'Il prato ha bisogno di cure'))}</div><div class="phero-sub">${[phaseName,prof?.grassMixture||'microterme',(zones.length+' zon'+(zones.length===1?'a':'e'))].filter(Boolean).join(' · ')}</div></div>
+      <div class="phero-bot"><div><div class="phero-h">${salute==null?'Il tuo prato':(salute>=70?'Il tuo prato sta bene':(salute>=50?'Il prato richiede attenzione':'Il prato ha bisogno di cure'))}</div><div class="phero-sub">${[phaseName,prof?.grassMixture||'microterme',(zones.length+' zon'+(zones.length===1?'a':'e'))].filter(Boolean).join(' · ')}</div></div>
         <div class="ring"><svg viewBox="0 0 96 96"><circle class="ring-bg" cx="48" cy="48" r="40"/><circle class="ring-fill" ref=${heroRef} cx="48" cy="48" r="40"/></svg><div class="ring-in"><span class="ring-n">${salute==null?'—':html`<${Num} end=${salute}/>`}</span><span class="ring-l">Salute<${InfoDot} titolo="Salute del prato" testo="È un punteggio su 100 che riassume la valutazione salvata del prato. Ti aiuta a capire se ci sono aspetti da controllare osservando il giardino. Viene solo dall'analisi AI delle foto: finché non carichi una foto del prato resta vuoto, per non darti un voto inventato."/></span></div></div></div>
     </div>
     ${consiglioGiorno?html`<button type="button" class="cons-pill fade" onClick=${openS('sh-cons')} aria-label=${'Consiglio del giorno: '+consiglioGiorno}><span class="cons-dot"></span><span class="cons-pt"><b>Consiglio</b>${_cs[0]}</span>${_cs.length>1?html`<span class="cons-more">+${_cs.length-1}</span>`:''}<span class="vchev">${goChev}</span></button>`:''}
@@ -6966,7 +6981,7 @@ function Oggi({wx,prof,setPg}){
         <div class="tile-v"><span>${tMax==null?'—':html`<${Num} end=${tMax}/>`}</span><small>°</small></div><div class="tile-s">${wlabel||'Previsioni'}</div><span class="tile-go">${goChev}</span></div>
       <div class="tile" onClick=${openS('sh-stato')}>
         <div class="tile-top"><span class="tile-lab">Stato del prato</span><span class="tile-ic ic-a"><svg viewBox="0 0 24 24" class="ic-ecg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="ecg-line" d="M2 12h4.2l1.6-5.2 2.7 10.4 2.1-7.2 1.5 2h5.9"/></svg></span></div>
-        <div class="tile-v txt" style=${nIssues>0?'color:var(--amber)':'color:var(--green-deep)'}>${nIssues>0?'Attenzione':'Tutto bene'}</div><div class="tile-s">${nIssues>0?(nIssues+' parametr'+(nIssues===1?'o':'i')+' da curare'):'Nessuna criticità'}</div><span class="tile-go">${goChev}</span></div>
+        <div class="tile-v txt" style=${statoNoData?'color:var(--t3)':(nIssues>0?'color:var(--amber)':'color:var(--green-deep)')}>${statoNoData?'Da valutare':(nIssues>0?'Attenzione':'Tutto bene')}</div><div class="tile-s">${statoNoData?'Aggiungi foto o misure':(nIssues>0?(nIssues+' parametr'+(nIssues===1?'o':'i')+' da curare'):'Nessuna criticità')}</div><span class="tile-go">${goChev}</span></div>
       <div class="tile" onClick=${openS('sh-gdd')}>
         <div class="tile-top"><span class="tile-lab">GDD<${InfoDot} titolo="GDD · Gradi giorno" testo="I gradi giorno misurano il caldo accumulato sopra la temperatura minima utile alla crescita del prato. Ti aiutano a capire a che punto è la stagione prima di programmare tagli e concimazioni. Il totale viene dalle temperature meteo disponibili e dalla temperatura base impostata nel profilo."/></span><span class="tile-ic ic-g"><svg viewBox="0 0 24 24" class="ic-sprout" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="sp-ground" d="M6 21h12"/><path class="sp-stem" d="M12 21V10.5"/><path class="sp-leafL" d="M12 12.6C8.9 12.6 6.4 10.6 6.4 7 10 7 12 9.2 12 12.6Z"/><path class="sp-leafR" d="M12 11.2C12 8.1 14 6.1 17.6 6.1 17.6 9.5 15.6 11.2 12 11.2Z"/></svg></span></div>
         <div class="tile-v"><span>${gdd==null?'—':html`<${Num} end=${gdd}/>`}</span></div><div class="tile-s">${phaseName||'Crescita'}</div><span class="tile-go">${goChev}</span></div>
@@ -7123,7 +7138,7 @@ function Piano({prof,wx,setPg}){
     const dstr=(e.date||e.dt||'');const d=dstr?new Date(dstr):null;
     const title=e.name||e.title||((e.product&&e.brand)?(e.product+' — '+e.brand):(e.product||'Operazione'));
     const done=!!(e.status==='completato'||e.status==='done'||e.done||e.completed);
-    const dose=e.dose||((e.qty&&e.unit)?(e.qty+' '+e.unit):'')||'';
+    const dose=_doseLbl(e.dose)||((e.qty&&e.unit)?(e.qty+' '+e.unit):'')||'';
     const doseArea=[dose,e.area?(e.area+' m²'):''].filter(Boolean).join(' · ');
     // PATCH v9 — risolvi il nome prodotto dal catalogo (eventi AI: brand/product null, solo *ProductId)
     const _prodName=(()=>{
@@ -7148,12 +7163,12 @@ function Piano({prof,wx,setPg}){
     if(_isDoneOp(e)||_isSkipped(e)||e.confirmed)return true;
     if(!e.ai_generated)return true;                                   // aggiunta o modificata a mano
     const dk=(e.date||e.dt||'').slice(0,10);
-    return !!dk && dk < new Date().toISOString().slice(0,10);         // passata: è storia, non proposta
+    return !!dk && dk < _ymd();         // passata: è storia, non proposta
   };
   // Fonde piano rigenerato con la storia: tiene le operazioni dell'utente e aggiunge
   // solo le nuove proposte FUTURE non già coperte nello stesso mese/categoria.
   const mergePlan=(keptOps,planned)=>{
-    const todayK=new Date().toISOString().slice(0,10);
+    const todayK=_ymd();
     const key=(e)=>((e.month||(e.date?new Date(e.date).getMonth()+1:0))+'|'+((e.category||e.type||'')+'').toLowerCase());
     const keptKeys=new Set(keptOps.map(key));
     const futurePlanned=(planned||[]).filter(p=>{const dk=(p.date||p.dt||'').slice(0,10);return dk>=todayK&&!keptKeys.has(key(p));});
@@ -7201,7 +7216,7 @@ function Piano({prof,wx,setPg}){
     }catch(e){}
     setDetail(null);setTick(t=>t+1);
   };
-  const markDone=ev=>_upd(ev.id,{status:'completato',completed_date:new Date().toISOString().slice(0,10)},'completed');
+  const markDone=ev=>_upd(ev.id,{status:'completato',completed_date:_ymd()},'completed');
   // Operazione "chiave" in finestra stagionale (saltarla compromette il prato)
   const _isMandatory=(ev)=>{const m=ev.month||(ev.date?new Date(ev.date).getMonth()+1:null);const inSeason=m!=null&&m>=3&&m<=11;const txt=((ev.category||'')+' '+(ev.type||'')+' '+(ev.family||'')+' '+(ev.name||'')).toLowerCase();return inSeason&&/concim|potassic|azotat|spinta|radicaz|antifung|fungic/.test(txt);};
   const skipOp=(ev)=>{
@@ -7218,7 +7233,7 @@ function Piano({prof,wx,setPg}){
         if(!e)return e;
         const ed=new Date(e.date||e.dt||0);
         const isCascade=!_isDoneOp(e)&&!isNaN(ed.getTime())&&ed.getTime()>=base.getTime();
-        if(e.id===ev.id||isCascade){const nd=new Date(ed);nd.setDate(nd.getDate()+DELTA);return {...e,date:nd.toISOString().slice(0,10),status:e.id===ev.id?'posticipato':e.status};}
+        if(e.id===ev.id||isCascade){const nd=new Date(ed);nd.setUTCDate(nd.getUTCDate()+DELTA);return {...e,date:nd.toISOString().slice(0,10),status:e.id===ev.id?'posticipato':e.status};}
         return e;
       });
       saveCalendarEvents(next);
@@ -7239,6 +7254,8 @@ function Piano({prof,wx,setPg}){
   const _overdue=getOverdueOps(raw).sort((a,b)=>_opISO(a).localeCompare(_opISO(b)));
 
   const inMonth=evs.filter(e=>!e.done&&!isOpSkipped(e._raw||{})&&withinHorizon(e._raw||{},_hor.dateISO)&&e.d.getMonth()===selM).sort((a,b)=>a.d-b.d);
+  const oltreOrizzonte=evs.filter(e=>!e.done&&!isOpSkipped(e._raw||{})&&!withinHorizon(e._raw||{},_hor.dateISO)&&e.d.getMonth()===selM).length;
+  const notaOltre=oltreOrizzonte?html`<div class="dt-note" style="margin:12px 4px 0;">${oltreOrizzonte===1?'Un’altra operazione':'Altre '+oltreOrizzonte+' operazioni'} di ${_MESIF[selM].toLowerCase()} ${oltreOrizzonte===1?'comparirà':'compariranno'} più avanti: il piano mostra le prossime 12 settimane.</div>`:'';
   const weeks=[];const seen={};
   inMonth.forEach(e=>{const w=_isoWeek(e.d);if(!seen[w]){seen[w]={w,d:e.d,ops:[]};weeks.push(seen[w]);}seen[w].ops.push(e);});
 
@@ -7264,7 +7281,7 @@ function Piano({prof,wx,setPg}){
     <div class="rdz-ambient"></div>
     <div class="head"><div><div class="page-eyebrow">Piano agronomico<${InfoDot} titolo="Piano agronomico" testo="È il calendario dei lavori da fare e di quelli registrati. Ti aiuta a organizzare le settimane: da valutare richiede una tua scelta, eseguita o saltata chiude la voce. Le attività vengono dal piano AI e dalle tue modifiche; la finestra di 12 settimane avanza quando chiudi gli arretrati."/></div><div class="page-title">Il tuo <span class="serif">piano</span></div></div>
       <div style="display:flex;gap:8px;align-items:center;">
-      ${(view==='prog'&&raw.length>0)?html`<button class="pf-guida" onClick=${doRegen} disabled=${regen||!regenUnlocked} title=${regenUnlocked?'Ricalibra in base a GDD, meteo e operazioni svolte':('Si sblocca tra '+nextRegenDays+' giorni')}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> ${regen?'Ricalibro…':(regenUnlocked?'Ricalibra':'Ricalibra ('+nextRegenDays+'g)')}</button>`:''}
+      ${(view==='prog'&&raw.length>0)?html`<button class="pf-guida" onClick=${doRegen} disabled=${regen||!regenUnlocked} title=${regenUnlocked?'Ricalibra in base a GDD, meteo e operazioni svolte':('Si sblocca tra '+nextRegenDays+' giorni')}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> ${regen?'Ricalibro…':(regenUnlocked?'Ricalibra':'Ricalibra tra '+nextRegenDays+' g')}</button>`:''}
       <button class=${'pf-guida'+(view==='guida'?' on':'')} onClick=${()=>setView(view==='guida'?'prog':'guida')}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg> Guida</button></div></div>
 
     ${view!=='guida'?html`<div class="seg2 fade"><div class=${'seg2t'+(view==='prog'?' on':'')} onClick=${()=>setView('prog')}>In programma</div><div class=${'seg2t'+(view==='diario'?' on':'')} onClick=${()=>setView('diario')}>Diario</div></div>`:''}
@@ -7300,8 +7317,8 @@ function Piano({prof,wx,setPg}){
       <div class="pills">${months.map(m=>html`<div key=${m} class=${'pill'+(selM===m?' on':'')} onClick=${()=>setSelM(m)}>${_MESIF[m]}</div>`)}</div>
       ${weeks.length?html`<div class="ag-month">${weeks.map(wk=>{const isCur=wk.w===curWeek;return html`<div key=${wk.w}>
         <div class=${'ag-wlab'+(isCur?' cur':'')}>Settimana ${wk.w}${isCur?' · questa settimana':''}<span class="rng">${_weekRange(wk.d)}</span></div>
-        ${wk.ops.map((e,i)=>opRow(e,isCur,isCur&&i===0))}</div>`;})}</div>`
-        :html`<div class="zp-empty">Nessuna operazione in programma per ${_MESIF[selM]}.<br/><button class="dt-goto dt-ghost" style="margin-top:10px;display:inline-flex;" onClick=${doRegen} disabled=${regen}>${regen?'Genero…':"Rigenera il piano con l'AI"}</button></div>`}
+        ${wk.ops.map((e,i)=>opRow(e,isCur,isCur&&i===0))}</div>`;})}${notaOltre}</div>`
+        :oltreOrizzonte?notaOltre:html`<div class="zp-empty">Nessun intervento previsto a ${_MESIF[selM].toLowerCase()}.${raw.length?'':html`<br/><button class="dt-goto dt-ghost" style="margin-top:10px;display:inline-flex;" onClick=${doRegen} disabled=${regen}>${regen?'Genero…':"Genera il piano con l'AI"}</button>`}</div>`}
     </div>`:''}
 
     ${view==='diario'?html`<div>
@@ -7322,10 +7339,11 @@ function Piano({prof,wx,setPg}){
         <div class="sh-head"><div class="sh-title">${detail.name||detail.title||'Operazione'}</div><div class="sh-x" onClick=${()=>setDetail(null)}>${_X}</div></div>
         <div class="sh-body">
           <div style="font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--amber);">${detail.category||detail.type||'Operazione'}${detail.date?(' · '+new Date(detail.date).toLocaleDateString('it-IT',{day:'numeric',month:'long'})):''}</div>
-          ${(detail.notes||detail.note||detail.description)?html`<div class="dt-note" style="margin-top:8px;">${detail.notes||detail.note||detail.description}</div>`:''}
+          ${(detail.agroWarnings&&detail.agroWarnings.length&&!_isDoneOp(detail))?html`<div class="dt-note" style="margin-top:8px;color:var(--amber-deep,var(--amber));">⚠ ${detail.agroWarnings.join(' ')}</div>`:''}
+          ${(()=>{const n=detail.notes||detail.note||detail.description;if(!n)return'';/* voci vecchie del piano di ripiego */const t=/regole fallback/.test(n)?'Intervento tipico di stagione. Il Dottor Verde lo adatta al tuo prato quando ricalibri il piano.':n;return html`<div class="dt-note" style="margin-top:8px;">${t}</div>`;})()}
           <div style="margin-top:12px;">
             ${opProductName(detail)?_dval('Prodotto',opProductName(detail)):''}
-            ${(detail.doseGm2>0||detail.dose)?_dval('Dose',detail.dose||(detail.doseGm2+' g/m²')):''}
+            ${(detail.doseGm2>0||detail.dose)?_dval('Dose',_doseLbl(detail.dose)||_doseLbl(detail.doseGm2)):''}
             ${opTotalLabel(detail,prof)?_dval('Totale prodotto',opTotalLabel(detail,prof)):''}
             ${detail.manualQty?_dval('Quantità',detail.manualQty):''}
             ${(Array.isArray(detail.zones)&&detail.zones.length)?_dval('Zone',detail.zones.join(', ')):''}
@@ -7903,7 +7921,7 @@ function RegistraLavorazioneSheet({prof,onClose,only,setPg}){
   const [showMix,setShowMix]=useState(false);
   const [prod2,setProd2]=useState('');const [qty2,setQty2]=useState('');const [unit2,setUnit2]=useState('ml/100m²');
   const [dur,setDur]=useState('');const [flowRate,setFlowRate]=useState(_pf!=null?String(_pf):'');
-  const [data,setData]=useState(new Date().toISOString().slice(0,10));
+  const [data,setData]=useState(_ymd());
   const [note,setNote]=useState('');
   const [saved,setSaved]=useState(false);
   const [tried,setTried]=useState(false);
@@ -10712,7 +10730,7 @@ function App(){
   useEffect(()=>{
     if(!wx||!prof?.zones?.length)return;
     const lastRun=S.get('dss_soil_theta_last_run');
-    const today=new Date().toISOString().slice(0,10);
+    const today=_ymd();
     if(lastRun===today)return; // già aggiornato oggi
     const yesterday=wx.history?.[wx.history.length-1];
     if(!yesterday)return;

@@ -4,8 +4,8 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const src=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const cut=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
-const ctx=vm.createContext({});
-vm.runInContext(cut('function lawnlyHealthScore(','function lawnlyAiPlace('),ctx);
+const ctx=vm.createContext({S:{get:(k,d)=>d}});
+vm.runInContext(cut('function lawnlyZoneScore(','function lawnlyAiPlace('),ctx);
 const H=ctx.lawnlyHealthScore;
 assert.equal(H({analisi:{salute_score:60}}),null,'ripiego 60 inventato');
 assert.equal(H({analisi:{salute_score:82.4},zoneScores:{A:82}}),82);
@@ -13,8 +13,9 @@ assert.equal(H({analisi:{salute_score:77},integratedDiagnosis:{salute_score:77}}
 assert.equal(H(null),null);
 // settimana: 4 marzo 2027 (giovedì) -> 1–7 marzo
 const nd=cut('const nextDay=(()=>{','\n');
-const week=d=>vm.runInNewContext(nd+';nextDay',{nextOp:{date:d}});
-assert.deepEqual({...week('2027-03-04')},{days:'1–7',mon:'mar',wk:'S.10',range:'1–7 marzo'});
+const isoW=cut('function _isoWeek(','\n');
+const week=d=>vm.runInNewContext(isoW+';'+nd+';nextDay',{nextOp:{date:d}});
+assert.deepEqual({...week('2027-03-04')},{days:'1–7',mon:'mar',wk:'S.9',range:'1–7 marzo'});
 assert.equal(week('2027-03-02').range,'1–7 marzo');
 assert.equal(week('2027-03-31').range,'29 marzo – 4 aprile');
 // B.6
