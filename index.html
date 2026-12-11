@@ -7950,14 +7950,9 @@ function RegistraLavorazioneSheet({prof,onClose,only,setPg}){
     const selZones=zlist.filter(z=>zoneIds.includes(z.id||z.name));
     const yr=new Date().getFullYear();
     let rejected=false;
-    const pushEv=(ev)=>{if(!applyCalendarOperation(ev).ok){rejected=true;return;}
+    const added=[];
+    const pushEv=(ev)=>{if(rejected)return;if(!applyCalendarOperation(ev).ok){rejected=true;return;}added.push(ev);
       try{if(typeof queueOperationFeedback==='function')queueOperationFeedback({type:'added',operation:ev,oldOperation:null,gardenData:prof2,profile:prof2,gdd:(typeof window!=='undefined'&&window.__LAWNLY_WX__)||null});}catch(e){}};
-    // IRRIGAZIONE -> storico (ricalibra bilancio idrico)
-    if(tipi.irr){
-      const minutes=minutesN;
-      const fr=parseFloat((flowRate||'').toString().replace(',','.'))||8;
-      try{if(typeof appendIrrigationHistoryEntry==='function')appendIrrigationHistoryEntry({zonesDetail:selZones.map(z=>({name:z.name||('Zona '+z.id),minutes,minutesAtFlowRate:minutes,liters:Math.round(minutes*fr)})),et:null,note,timestamp:new Date(data).toISOString()});}catch(e){}
-    }
     // MECCANICA -> evento canonico
     if(tipi.mecc){
       pushEv({id:'op_'+Date.now().toString(36)+'_m',date:data,category:'meccanica',type:'meccanico',name:mecc,title:mecc,phase:mecc,zones:zoneIds,doseGm2:0,product:null,doses:[],notes:note,status:done?'completato':'programmato',year:yr,ai_generated:false,_source:'user_added'});
@@ -7966,13 +7961,21 @@ function RegistraLavorazioneSheet({prof,onClose,only,setPg}){
     if(tipi.prod){
       const mk=(pname,q,u)=>{const doseG=(u==='g/m²')?(parseFloat((q||'').toString().replace(',','.'))||0):0;
         const doses=(doseG>0&&selZones.length)?selZones.map(z=>({zone:z.name||z.id,amount:fromBase(toBase(doseG*(parseFloat(z.area||z.m2)||0),'g'),'kg').toFixed(2),unit:'kg'})):[];
-        return {id:'op_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,5),date:data,category:'concimazione',type:'trattamento',name:pname||'Prodotto',title:pname||'Prodotto',phase:pname||'Prodotto',zones:zoneIds,finalProductId:matchPid(pname),doseGm2:doseG,quantityTotal:(u!=='g/m²'?(parseFloat((q||'').toString().replace(',','.'))||null):null),unit:u,product:pname||null,doses,notes:note,status:done?'completato':'programmato',year:yr,ai_generated:false,_source:'user_added'};};
+        return {id:'op_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,5),date:data,category:'concimazione',type:'trattamento',name:pname||'Prodotto',title:pname||'Prodotto',phase:pname||'Prodotto',zones:zoneIds,finalProductId:matchPid(pname),doseGm2:doseG,quantityTotal:(u==='ml/100m²'?((parseFloat((q||'').toString().replace(',','.'))||0)*selZones.reduce((t,z)=>t+(parseFloat(z.area||z.m2)||0),0)/100||null):(u!=='g/m²'?(parseFloat((q||'').toString().replace(',','.'))||null):null)),unit:u==='ml/100m²'?'ml':u,product:pname||null,doses,notes:note,status:done?'completato':'programmato',year:yr,ai_generated:false,_source:'user_added'};};
       const nm=(p)=>p==='Altro (non in magazzino)'?(note||'Prodotto non in magazzino'):p;
       if(prod1)pushEv(mk(nm(prod1),qty1,unit1));
       if(showMix&&prod2)pushEv(mk(nm(prod2),qty2,unit2));
     }
+    // Tutto o niente: se una voce viene rifiutata tolgo quelle già salvate in questo invio,
+    // altrimenti al nuovo tentativo si duplicavano (e l'irrigazione era già registrata).
+    if(rejected){for(const ev of added.reverse()){try{applyCalendarOperation(ev,{remove:true,onReject:()=>{}});}catch(e){}}return;}
+    // IRRIGAZIONE -> storico (ricalibra bilancio idrico)
+    if(tipi.irr){
+      const minutes=minutesN;
+      const fr=parseFloat((flowRate||'').toString().replace(',','.'))||8;
+      try{if(typeof appendIrrigationHistoryEntry==='function')appendIrrigationHistoryEntry({zonesDetail:selZones.map(z=>({name:z.name||('Zona '+z.id),minutes,minutesAtFlowRate:minutes,liters:Math.round(minutes*fr)})),et:null,note,timestamp:new Date(data).toISOString()});}catch(e){}
+    }
     try{window.dispatchEvent(new CustomEvent('lawnly:sync'));}catch(e){}
-    if(rejected)return;
     setSaved(true);setTimeout(()=>onClose&&onClose(),900);
   };
 
@@ -8180,7 +8183,15 @@ function OpProductPicker({op,onSaved}){
   const [name,setName]=useState(op.productManual&&!op.finalProductId?[op.brand,op.product].filter(Boolean).join(' '):'');
   const [qty,setQty]=useState(op.manualQty||'');
   const wh=open?(()=>{try{return whProducts();}catch(e){return [];}})():[];
-  const save=patch=>{if(patchCalendarOp(op.id,{...patch,productManual:true,manualQty:qty.trim()})){setOpen(false);onSaved&&onSaved();}};
+  // Quantità scritta («1,5 kg») = consumo vero; senza quantità la dose si ricalcola sul prodotto scelto
+  // (prima restavano le dosi del prodotto precedente e il magazzino scalava quelle).
+  const save=patch=>{
+    const m=qty.trim().match(/^(\d+(?:[.,]\d+)?)\s*(kg|g|l|ml|conf)?$/i);
+    let extra={quantityTotal:null,doses:[],doseGm2:0,dose:null};
+    if(m)extra={quantityTotal:parseFloat(m[1].replace(',','.')),unit:(m[2]||'kg').toLowerCase().replace(/^l$/,'L'),doses:[],doseGm2:0,dose:null};
+    else if(patch.finalProductId){try{const w=whProducts().find(x=>x.id===patch.finalProductId);const c=((window.__LAWNLY_CATALOG__||[]).find(x=>x.id===(w&&(w.productId||w.id))))||w;const d=c&&lawnlyDosesFor(c,op,S.get('dss_profile',{})||{});if(d)extra={quantityTotal:null,doses:d.doses||[],doseGm2:d.doseGm2||0,dose:d.text||null};}catch(e){}}
+    if(patchCalendarOp(op.id,{...patch,...extra,productManual:true,manualQty:qty.trim()})){setOpen(false);onSaved&&onSaved();}
+  };
   const typed=name.trim();
   const [sol,setSol]=useState(false);
   return html`<div style="margin-top:12px;">
