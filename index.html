@@ -2241,8 +2241,16 @@ function computeGddState(profile,gddCumulative,wx){
   const effectiveKind=grassType==='custom'?'microterme':grassType;
   const stages=effectiveKind==='macroterme'?STAGES_MACROTERME_P5F:STAGES_MICROTERME_P5F;
   const g=Math.max(0,Number(gddCumulative)||0);
-  const currentStage=stages.find(s=>g<=s.max)||stages[stages.length-1];
   const gddBase=Number(profile?.gddBase??wx?.gddBase??getDefaultGddBase(grassType==='custom'?'microterme':grassType));
+  // I GDD si azzerano solo il 1° gennaio: da ottobre a fine anno la fase restava «Preparazione»
+  // (concimazione potassica, ultimo sfalcio) anche col terreno gelato. Se nelle ultime 2 settimane
+  // il prato non ha accumulato calore, e' fermo: Dormienza, qualunque sia il totale dell'anno.
+  // ponytail: soglia fissa 15 GDD/14 gg (~1 al giorno), da tarare con Elia.
+  const today=new Date().toLocaleDateString('sv-SE');
+  const last14=((wx&&wx.history)||[]).filter(d=>d&&d.date<=today&&d.tmax!=null&&d.tmin!=null).slice(-14);
+  const gdd14=last14.reduce((t,d)=>t+Math.max(0,(d.tmax+d.tmin)/2-gddBase),0);
+  const fermo=last14.length>=7&&gdd14<15;
+  const currentStage=fermo?stages[0]:(stages.find(s=>g<=s.max)||stages[stages.length-1]);
   const stageIndex=stages.findIndex(s=>s.key===currentStage.key);
   return{
     gdd:g,
@@ -2438,11 +2446,11 @@ function computeGrowthIndex(gddDay,stress){
   return gddDay*(1-stress.total);
 }
 
-function classifyPhase(gddCum,stress,prof){
+function classifyPhase(gddCum,stress,prof,wx){
   // Stessa tabella della scheda GDD (computeGddState); lo stress di oggi ha la precedenza.
   if(stress?.heat>0.7) return{id:'stress',name:'Stress estivo',n:'Stress estivo',e:'🔥'};
   if(stress?.cold>0.7) return{id:'dormienza',name:'Dormienza',n:'Dormienza',e:'❄️'};
-  const st=computeGddState(prof||{},gddCum);
+  const st=computeGddState(prof||{},gddCum,wx);
   const e={dormienza:'❄️',risveglio:'🌱',accelerazione:'🌿',crescita:'🍀',picco:'🌳',stress:'🔥',recupero:'🍂',preparazione:'🍂'}[st.stage]||'🌱';
   return{id:st.stage,name:st.stageLabel,n:st.stageLabel,e};
 }
@@ -2472,7 +2480,7 @@ function computeClimateIndicators(wx,prof,soilData){
   const gddDay=computeGddDay(tmx,tmn,grassType);
   const growth=computeGrowthIndex(gddDay,stress);
   const gddNorm=wx.gddNorm||0;
-  const phase=classifyPhase(wx.gddTotal||0,stress,prof);
+  const phase=classifyPhase(wx.gddTotal||0,stress,prof,wx);
 
   // Piogge aggregate
   const f7=wx.forecast7||[];
@@ -2716,7 +2724,7 @@ async function loadWxCached(lat,lon,year,gddBase,tz,grassType,forceFresh){
     data.gddBaseline=baseline;
     data.stress=todayStress;
     data.growthIndex=growthIndex;
-    data.phase=classifyPhase(data.gddTotal||0,todayStress,{grassMixture:grassType});
+    data.phase=classifyPhase(data.gddTotal||0,todayStress,{grassMixture:grassType},data);
   }catch(e){console.warn('[loadWxCached] new indicators skipped:',e);}
   try{S.set(key,{at:cacheAt,data});}catch{}
   logGddCfg(data);
@@ -6318,7 +6326,7 @@ function GuideCard({prof,wx,onDismiss}){
 
   useEffect(()=>{
     const generate=async()=>{
-      const gdd=wx?.gddTotal||0,t=wx?.todayData||{},phase=classifyPhase(wx?.gddTotal||0,wx?.stress||{heat:0,cold:0,total:0},prof);
+      const gdd=wx?.gddTotal||0,t=wx?.todayData||{},phase=classifyPhase(wx?.gddTotal||0,wx?.stress||{heat:0,cold:0,total:0},prof,wx);
       const diag=S.get('dss_diagnosis_data',null);
       const yr=new Date().getFullYear(),moName=new Date().toLocaleString('it',{month:'long'});
       const prompt=`Il proprietario ha appena configurato il suo giardino nell'app e non sa da dove cominciare.
@@ -6852,7 +6860,7 @@ function Oggi({wx,prof,setPg}){
   const gddDay=ind&&ind.gddDay!=null?ind.gddDay:null;
   const gddWeek=gddDay!=null?Math.round(gddDay*7):null;
   const gddNorm=ind&&ind.gddNorm!=null?ind.gddNorm:null;
-  const phaseIdx=gddNorm!=null?Math.min(7,Math.floor(gddNorm*8)):4;
+  const phaseIdx=_gddState?_gddState.stageIndex:4; // stessa fase dell'etichetta (prima: gddNorm, poteva dire un'altra fase)
   const PHASES8=['Dor','Rip','Acc','Cre','Pic','Str','Rec','Pre'];
   // barre GDD settimanali — calcolate dallo storico temperature (reale)
   const gddBars=(()=>{try{const byW={};hist.forEach(d=>{const dt=new Date(d.date||d.dt);if(isNaN(dt))return;const tx=d.tmax??d.temp_max,tn=d.tmin??d.temp_min;let g=null;if(tx!=null&&tn!=null)g=Math.max(0,(tx+tn)/2-gddBase);else if(d.tmean!=null)g=Math.max(0,d.tmean-gddBase);if(g==null)return;const w=(typeof _isoWeek==='function')?_isoWeek(dt):Math.ceil(((dt-new Date(dt.getFullYear(),0,1))/86400000+1)/7);byW[w]=(byW[w]||0)+g;});const ks=Object.keys(byW).map(Number).sort((a,b)=>a-b).slice(-8);if(ks.length<2)return null;const mx=Math.max(...ks.map(k=>byW[k]))||1;return ks.map(k=>({w:'S'+k,h:Math.max(8,Math.round(byW[k]/mx*100))}));}catch(e){return null;}})();
